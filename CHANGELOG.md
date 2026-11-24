@@ -4,6 +4,16 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 
 ## [Unreleased]
 
+### Camera continuity experiment E2 — 2026-11-24
+
+- `--seed-features-only` (requires `--seed-database-run`) keeps only the seed features. It clears the copied matches and two-view geometries, and runs the CLI matching with the frozen-intrinsics prior. `--quadratic-overlap` replaces the hard-coded `False`.
+- Seeded runs without `--seed-features-only` record `matching_policy.mode: seeded` with the seed's policy, and refuse new matching options.
+- E2 on `lantai3-videopanjang` (loop detection, quadratic overlap):
+  - Accepted worlds drop from 10 (E1) to 6.
+  - The largest world joins five separate time runs between 3 and 246 s.
+  - These loop links have not been validated, because a false loop closure has not been ruled out.
+  - E2 is not used for depth until the frame pairs are checked manually.
+
 ### Camera continuity experiment E1 — 2026-11-24
 
 - `scripts/reconstruct_full_cameras.py` gains opt-in flags for a new immutable CPU attempt:

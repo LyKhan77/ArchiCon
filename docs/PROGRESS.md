@@ -1,5 +1,50 @@
 # Progres eksekusi — 26 Oktober 2026
 
+## E2: loop detection on `lantai3-videopanjang` — 24 November 2026
+
+This attempt uses only the features from the v1 database. The matches are cleared and rebuilt with sequential matching (overlap 32), quadratic overlap and loop detection on 4 CPU threads, using the PyCOLMAP default FAISS vocabulary tree. That tree is cached at `models/colmap/vocab_tree_faiss_flickr100K_words256K.bin` (SHA-256 `96ca8ec8…`). Intrinsics are frozen from `component_000` and `min_model_size=10`.
+
+- Attempt: `lantai3-videopanjang_E2_camera_A001`.
+- 8,263 pairs verified.
+- Matching took 26 s and mapping about 35 s.
+- The seed database is unchanged.
+
+| Diagnostic | v1 | E1 | E2 |
+|---|---:|---:|---:|
+| Accepted worlds | 17 | 10 | 6 |
+| Frames in accepted worlds | 466 | 460 | 406 |
+| Largest world | 92 frames, 175–213 s | 103 frames, 175–213 s | 208 frames, 3–246 s (5 separate runs) |
+| Maximum residual median / P95 | 0.93 / 2.76 | 0.88 / 2.72 | 0.86 / 2.66 |
+| Largest speed spike, relative to median | 9.10 | 1.50 | 1.91 |
+
+E2 worlds, in seconds:
+
+- `000`: 3–23 + 121–128 + 158–164 + 192–207 + 215–246
+- `001`: 63–67 + 78–110
+- `002`: 23–39
+- `003`: 165–175
+- `004`: 175–185
+- `005`: 48–52
+
+The large world is formed by loop links between time runs that are far apart. The strongest links, in shared 3D points between runs, are:
+
+| Runs | Shared 3D points |
+|---|---:|
+| 158–164 and 192–207 | 301 |
+| 158–164 and 215–246 | 136 |
+| 3–23 and 192–207 | 135 |
+| 121–128 and 158–164 | 102 |
+| 121–128 and 192–207 | 87 |
+
+**Not yet validated.** The five runs (camera path 3–17 units each) sit inside one area of about 9 × 9 units. This could be a real revisit, or a false loop closure caused by repeated corridors or doors. E2 is not used for depth or a tour until the matching frame pairs are checked manually.
+
+Compared with E1:
+
+- 54 fewer frames are accepted.
+- The E1 world at 175–213 s splits into 175–185 and 192–207.
+- The 23–39 and 165–175 splits remain.
+
+
 ## E1: intrinsics frozen on `lantai3-videopanjang` — 24 November 2026
 
 This attempt reuses the features and matches from the v1 S03 database (`lantai3-videopanjang_4ef3b865_S03_camera_be16b898_A001`). It re-verifies 6,729 pairs with intrinsics frozen from `component_000` (OPENCV, focal ≈ 894/891 px, replacing the prior-free default of 2304 px). It then runs incremental mapping with `min_model_size=10` on 4 CPU threads, with no GPU.
