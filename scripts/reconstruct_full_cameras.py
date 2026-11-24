@@ -26,6 +26,63 @@ def progress(run, message):
     print(line, flush=True)
 
 
+def prepare_seed_database(p, root, run, args, frames, audit_manifest_sha256):
+    """Copy a finished S03 database read-only; optionally freeze one component's calibration and re-verify."""
+    seed = resolve_run_dir(root, args.seed_database_run)
+    if not seed.is_relative_to(root / 'outputs'):
+        raise ValueError('Seed run escapes outputs')
+    try:
+        status = json.loads((seed / 'status.json').read_text())
+        manifest = json.loads((seed / 'manifest.json').read_text())
+    except (OSError, ValueError) as exc:
+        raise ValueError('Seed database requires a finished full camera run') from exc
+    if status.get('stage') != 'camera_full' or status.get('status') not in ('camera_passed', 'camera_rejected'):
+        raise ValueError('Seed database requires a finished full camera run')
+    if (manifest.get('audit_run') != args.audit_run
+            or manifest.get('audit_manifest_sha256') != audit_manifest_sha256):
+        raise ValueError('Seed run was built from a different audit cohort')
+    source = seed / 'database.db'
+    seed_sha = sha256_file(source)
+    database = run / 'database.db'
+    shutil.copy2(source, database)
+    provenance = {'seed_database_run': args.seed_database_run, 'seed_database_sha256': seed_sha,
+                  'copied_database_sha256': sha256_file(database), 'fixed_intrinsics': None, 'reverified_pairs': None}
+    db = p.Database(database)
+    try:
+        names = {image.name for image in db.read_all_images().values()}
+        if names != {Path(row['image_path']).name for row in frames}:
+            raise ValueError('Seed database image names differ from the audited frames')
+        cameras = db.read_all_cameras()
+        if len(cameras) != 1:
+            raise ValueError('Seed database must hold exactly one shared camera')
+        if args.fixed_intrinsics_from:
+            (db_camera,) = cameras.values()
+            fixed = p.Reconstruction(seed / 'components' / args.fixed_intrinsics_from / 'primary')
+            if len(fixed.cameras) != 1:
+                raise ValueError('Fixed intrinsics component must hold exactly one camera')
+            (camera,) = fixed.cameras.values()
+            if (camera.model_name, camera.width, camera.height) != (db_camera.model_name, db_camera.width, db_camera.height):
+                raise ValueError('Fixed intrinsics camera model or size differs from the seed database camera')
+            camera.camera_id, camera.has_prior_focal_length = db_camera.camera_id, True
+            db.update_camera(camera)
+            db.clear_two_view_geometries()
+            provenance['fixed_intrinsics'] = {'component_id': args.fixed_intrinsics_from, 'model': camera.model_name,
+                'size': [camera.width, camera.height], 'params': [float(v) for v in camera.params]}
+    finally:
+        db.close()
+    if args.fixed_intrinsics_from:
+        progress(run, 'CPU re-verification of seeded matches with frozen intrinsics')
+        p.geometric_verification(database, verifier_options=p.GeometricVerifierOptions(num_threads=args.threads))
+        db = p.Database(database)
+        try:
+            provenance['reverified_pairs'] = int(db.num_verified_image_pairs)
+        finally:
+            db.close()
+        if provenance['reverified_pairs'] <= 0:
+            raise ValueError('Re-verification produced no verified image pairs')
+    return provenance
+
+
 def run_full(root, run, args):
     started = time.monotonic()
     config = load_yaml(root / args.config)
@@ -77,17 +134,24 @@ def run_full(root, run, args):
                   'quadratic_overlap': False, 'loop_detection': args.loop_detection, 'device': 'cpu',
                   'vocab_tree_path': str(Path(args.vocab_tree_path).resolve()) if args.vocab_tree_path else None,
                   'num_threads': args.threads},
+              'camera_policy': {'min_model_size': args.min_model_size,
+                  'intrinsics_refinement': 'frozen' if args.fixed_intrinsics_from else 'refined',
+                  'seed_database_run': args.seed_database_run, 'seed': None},
               'evaluation_scope': 'All audit splits used as production input; no unbiased held-out evaluation',
               'nvs_metrics': 'unavailable; production input includes original audit validation images'}
+    import numpy as np
+    import pycolmap as p
+    if p.__version__ != '4.2.1':
+        raise ValueError(f'Validated PyCOLMAP API requires 4.2.1; found {p.__version__}')
+    if args.seed_database_run:
+        progress(run, f'Seed database copied read-only from {args.seed_database_run}')
+        common['camera_policy']['seed'] = prepare_seed_database(
+            p, root, run, args, frames, common['audit_manifest_sha256'])
     write_json(run / 'manifest.json', dict(common, stage='camera_full', source=git_snapshot(root),
         arguments=vars(args), selected_frames=frames,
         observed_timestamp_range_seconds=[frames[0]['timestamp_seconds'], frames[-1]['timestamp_seconds']]))
     progress(run, f'Copying all {len(frames)} audited observations at native resolution')
     copy_pilot_images(audit, run / 'images', frames)
-    import numpy as np
-    import pycolmap as p
-    if p.__version__ != '4.2.1':
-        raise ValueError(f'Validated PyCOLMAP API requires 4.2.1; found {p.__version__}')
     extraction = p.FeatureExtractionOptions()
     extraction.max_image_size = args.max_image_size
     extraction.num_threads, extraction.use_gpu = args.threads, False
@@ -98,34 +162,40 @@ def run_full(root, run, args):
     reader.camera_model = args.camera_model
     mapping = p.IncrementalPipelineOptions()
     mapping.num_threads, mapping.mapper.num_threads = args.threads, args.threads
-    mapping.ba_use_gpu, mapping.min_model_size = False, 3
+    mapping.ba_use_gpu, mapping.min_model_size = False, args.min_model_size
+    if args.fixed_intrinsics_from:
+        mapping.ba_refine_focal_length = mapping.ba_refine_principal_point = mapping.ba_refine_extra_params = False
     mapping.ba_local_backend = p.BundleAdjustmentBackend.CERES
     mapping.ba_global_backend = p.BundleAdjustmentBackend.CERES
     mapping.ba_local_max_num_iterations, mapping.ba_global_max_num_iterations = 25, 50
     mapping.ba_global_max_refinements, mapping.random_seed = 2, 0
     database, images, sparse = run / 'database.db', run / 'images', run / 'sparse'
     sparse.mkdir()
-    progress(run, 'CPU feature extraction; shared single camera; CUDA hidden')
-    p.extract_features(database, images, camera_mode=p.CameraMode.SINGLE, reader_options=reader,
-                       extraction_options=extraction, device=p.Device.cpu)
-    if args.matching == 'sequential':
-        pairing = p.SequentialPairingOptions()
-        pairing.overlap, pairing.num_threads = args.overlap, args.threads
-        pairing.quadratic_overlap = False
-        pairing.loop_detection = args.loop_detection
-        if args.loop_detection:
-            if not args.vocab_tree_path:
-                raise ValueError('Loop detection requires a local --vocab-tree-path; offline download is disabled')
-            vocab_tree = Path(args.vocab_tree_path).resolve()
-            if not vocab_tree.is_file():
-                raise ValueError(f'Loop detection vocabulary tree is missing: {vocab_tree}')
-            pairing.vocab_tree_path = str(vocab_tree)
-        progress(run, f'CPU sequential matching: overlap={args.overlap}; loop closure={args.loop_detection}')
-        p.match_sequential(database, matching_options=matching, pairing_options=pairing, device=p.Device.cpu)
+    if args.seed_database_run:
+        progress(run, 'Seeded attempt: reuse copied features and matches; no extraction or matching')
     else:
-        progress(run, f'CPU exhaustive matching: {len(frames) * (len(frames) - 1) // 2} image pairs')
-        p.match_exhaustive(database, matching_options=matching, device=p.Device.cpu)
-    progress(run, 'CPU incremental mapping; preserve all returned reconstruction models')
+        progress(run, 'CPU feature extraction; shared single camera; CUDA hidden')
+        p.extract_features(database, images, camera_mode=p.CameraMode.SINGLE, reader_options=reader,
+                           extraction_options=extraction, device=p.Device.cpu)
+        if args.matching == 'sequential':
+            pairing = p.SequentialPairingOptions()
+            pairing.overlap, pairing.num_threads = args.overlap, args.threads
+            pairing.quadratic_overlap = False
+            pairing.loop_detection = args.loop_detection
+            if args.loop_detection:
+                if not args.vocab_tree_path:
+                    raise ValueError('Loop detection requires a local --vocab-tree-path; offline download is disabled')
+                vocab_tree = Path(args.vocab_tree_path).resolve()
+                if not vocab_tree.is_file():
+                    raise ValueError(f'Loop detection vocabulary tree is missing: {vocab_tree}')
+                pairing.vocab_tree_path = str(vocab_tree)
+            progress(run, f'CPU sequential matching: overlap={args.overlap}; loop closure={args.loop_detection}')
+            p.match_sequential(database, matching_options=matching, pairing_options=pairing, device=p.Device.cpu)
+        else:
+            progress(run, f'CPU exhaustive matching: {len(frames) * (len(frames) - 1) // 2} image pairs')
+            p.match_exhaustive(database, matching_options=matching, device=p.Device.cpu)
+    progress(run, f"CPU incremental mapping; min_model_size={args.min_model_size}; "
+                  f"intrinsics {common['camera_policy']['intrinsics_refinement']}; preserve all returned models")
     models = p.incremental_mapping(database, images, sparse, options=mapping)
     ordered = sorted(models.items(), key=lambda item: (-len(item[1].reg_image_ids()), int(item[0])))
     (run / 'components').mkdir()
@@ -227,6 +297,9 @@ def main(argv=None):
     parser.add_argument('--overlap', type=int, default=16)
     parser.add_argument('--loop-detection', action='store_true')
     parser.add_argument('--vocab-tree-path')
+    parser.add_argument('--seed-database-run', help='Copy features/matches from a finished full camera run')
+    parser.add_argument('--fixed-intrinsics-from', help='Seed component whose calibration is frozen (component_NNN)')
+    parser.add_argument('--min-model-size', type=int, default=3)
     args = parser.parse_args(argv)
     try:
         run = create_run_dir(ROOT.resolve(), args.run_id)
@@ -236,6 +309,14 @@ def main(argv=None):
     try:
         if min(args.threads, args.max_image_size, args.max_features, args.overlap) <= 0:
             raise ValueError('Threads, max-image-size, max-features and overlap must be positive')
+        if args.min_model_size < 1:
+            raise ValueError('min-model-size must be at least 1')
+        if args.fixed_intrinsics_from and not args.seed_database_run:
+            raise ValueError('fixed-intrinsics-from requires --seed-database-run')
+        if args.fixed_intrinsics_from and not re.fullmatch(r'component_\d{3}', args.fixed_intrinsics_from):
+            raise ValueError('fixed-intrinsics-from must name component_NNN')
+        if args.seed_database_run and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,79}', args.seed_database_run):
+            raise ValueError('seed-database-run must be a run ID within outputs')
         report = run_full(ROOT.resolve(), run, args)
         passed = report['camera_ready']
         write_json(run / 'status.json', {'stage': 'camera_full',

@@ -138,8 +138,147 @@ class FullCameraCliTests(unittest.TestCase):
         (root / 'config.yaml').write_text(f'profile: server\npaths:\n  project_root: {root}\n')
         args = SimpleNamespace(config='config.yaml', threads=4, audit_run='audit', run_id='full',
                                max_image_size=960, max_features=4096, camera_model='OPENCV',
-                               matching='exhaustive', overlap=16, loop_detection=False)
+                               matching='exhaustive', overlap=16, loop_detection=False,
+                               seed_database_run=None, fixed_intrinsics_from=None, min_model_size=3)
         return audit, run, args
+
+    def setup_seed(self, root, manifest_sha=None, status='camera_passed'):
+        seed = root / 'outputs/seed'
+        (seed / 'components/component_000/primary').mkdir(parents=True)
+        (seed / 'database.db').write_bytes(b'seed-database')
+        (seed / 'status.json').write_text(json.dumps({'stage': 'camera_full', 'status': status}))
+        audit_sha = manifest_sha or sha256_file(root / 'outputs/audit/frame_manifest.json')
+        (seed / 'manifest.json').write_text(json.dumps({'audit_run': 'audit', 'audit_manifest_sha256': audit_sha}))
+        return seed
+
+    def fake_seed_colmap(self, names=None, db_cameras=None, component_camera=None):
+        calls, updated = [], []
+        camera = lambda **k: SimpleNamespace(**dict(dict(camera_id=1, model_name='OPENCV', width=1080, height=1920,
+                                                       params=[800., 800., 540., 960., 0., 0., 0., 0.],
+                                                       has_prior_focal_length=False), **k))
+        names = names if names is not None else [f'f{i:03}.jpg' for i in range(7)]
+        db_cameras = db_cameras if db_cameras is not None else {1: camera(params=[1., 1., 1., 1., 0., 0., 0., 0.])}
+        component_camera = component_camera or camera(camera_id=7)
+        class Database:
+            def __init__(self, path):
+                self.path = Path(path); calls.append(('open', self.path.name))
+            def read_all_images(self):
+                return {i + 1: SimpleNamespace(name=name) for i, name in enumerate(names)}
+            def read_all_cameras(self):
+                return db_cameras
+            def update_camera(self, value):
+                calls.append('update'); updated.append(dict(vars(value)))
+            def clear_two_view_geometries(self):
+                calls.append('clear')
+            @property
+            def num_verified_image_pairs(self):
+                return 42
+            def close(self):
+                calls.append('close')
+        fake = SimpleNamespace(Database=Database,
+            Reconstruction=lambda path: SimpleNamespace(cameras={7: component_camera}),
+            GeometricVerifierOptions=lambda **k: SimpleNamespace(**k),
+            geometric_verification=lambda database_path, **k: calls.append(('verify', k['verifier_options'].num_threads)))
+        return fake, calls, updated
+
+    def seed_call(self, cli, root, run, args, fake):
+        audit_sha = sha256_file(root / 'outputs/audit/frame_manifest.json')
+        return cli.prepare_seed_database(fake, root, run, args, frames(7), audit_sha)
+
+    def test_fixed_intrinsics_requires_seed_run(self):
+        cli = self.cli()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            with patch.object(cli, 'ROOT', root), patch.object(cli, 'run_full') as run:
+                result = cli.main(['--audit-run', 'audit', '--run-id', 'new_full',
+                                   '--fixed-intrinsics-from', 'component_000'])
+            self.assertEqual(result, 2)
+            run.assert_not_called()
+            status = json.loads((root / 'outputs/new_full/status.json').read_text())
+            self.assertEqual(status['status'], 'failed')
+            self.assertIn('seed', status['reason'])
+
+    def test_seed_rejects_different_audit_manifest(self):
+        cli = self.cli()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            _, run, args = self.setup_run(root)
+            self.setup_seed(root, manifest_sha='other')
+            args.seed_database_run = 'seed'
+            fake, _, _ = self.fake_seed_colmap()
+            with self.assertRaisesRegex(ValueError, 'audit'):
+                self.seed_call(cli, root, run, args, fake)
+            self.assertFalse((run / 'database.db').exists())
+
+    def test_seed_rejects_incomplete_seed_run(self):
+        cli = self.cli()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            _, run, args = self.setup_run(root)
+            self.setup_seed(root, status='failed')
+            args.seed_database_run = 'seed'
+            fake, _, _ = self.fake_seed_colmap()
+            with self.assertRaisesRegex(ValueError, 'finished full camera'):
+                self.seed_call(cli, root, run, args, fake)
+            self.assertFalse((run / 'database.db').exists())
+
+    def test_seed_rejects_image_name_mismatch(self):
+        cli = self.cli()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            _, run, args = self.setup_run(root)
+            self.setup_seed(root)
+            args.seed_database_run = 'seed'
+            fake, _, _ = self.fake_seed_colmap(names=['f000.jpg', 'other.jpg'])
+            with self.assertRaisesRegex(ValueError, 'image names'):
+                self.seed_call(cli, root, run, args, fake)
+
+    def test_seed_rejects_multi_camera_or_model_mismatch(self):
+        cli = self.cli()
+        cam = lambda **k: SimpleNamespace(**dict(dict(camera_id=1, model_name='OPENCV', width=1080, height=1920,
+                                                    params=[1.], has_prior_focal_length=False), **k))
+        cases = [dict(db_cameras={1: cam(), 2: cam(camera_id=2)}),
+                 dict(component_camera=cam(model_name='SIMPLE_RADIAL')),
+                 dict(component_camera=cam(width=960))]
+        for case in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                _, run, args = self.setup_run(root)
+                self.setup_seed(root)
+                args.seed_database_run, args.fixed_intrinsics_from = 'seed', 'component_000'
+                fake, calls, _ = self.fake_seed_colmap(**case)
+                with self.assertRaisesRegex(ValueError, 'camera'):
+                    self.seed_call(cli, root, run, args, fake)
+                self.assertNotIn('update', calls)
+
+    def test_seed_copies_db_freezes_camera_and_reverifies(self):
+        cli = self.cli()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            _, run, args = self.setup_run(root)
+            seed = self.setup_seed(root)
+            before = sha256_file(seed / 'database.db')
+            args.seed_database_run, args.fixed_intrinsics_from = 'seed', 'component_000'
+            fake, calls, updated = self.fake_seed_colmap()
+            provenance = self.seed_call(cli, root, run, args, fake)
+            self.assertEqual(sha256_file(seed / 'database.db'), before)
+            self.assertTrue((run / 'database.db').is_file())
+            self.assertEqual(updated[0]['camera_id'], 1)
+            self.assertEqual(updated[0]['params'], [800., 800., 540., 960., 0., 0., 0., 0.])
+            self.assertTrue(updated[0]['has_prior_focal_length'])
+            names = [c for c in calls if not isinstance(c, tuple) or c[0] == 'verify']
+            self.assertLess(names.index('update'), names.index('clear'))
+            self.assertLess(names.index('clear'), names.index(('verify', 4)))
+            self.assertLess(calls.index('close'), calls.index(('verify', 4)))
+            self.assertTrue(all(c[1] == 'database.db' for c in calls if isinstance(c, tuple) and c[0] == 'open'))
+            self.assertEqual(provenance['seed_database_run'], 'seed')
+            self.assertEqual(provenance['seed_database_sha256'], before)
+            self.assertEqual(provenance['fixed_intrinsics']['component_id'], 'component_000')
+            self.assertEqual(provenance['fixed_intrinsics']['params'], [800., 800., 540., 960., 0., 0., 0., 0.])
+            self.assertEqual(provenance['reverified_pairs'], 42)
+
+    def test_seeded_run_skips_matching_and_freezes_intrinsics(self):
+        self.check_cpu_models('exhaustive', seeded=True)
 
     def test_resource_rejection_precedes_numpy_colmap_import(self):
         cli = self.cli()
@@ -207,7 +346,7 @@ class FullCameraCliTests(unittest.TestCase):
             status = json.loads((root / 'outputs/new_full/status.json').read_text())
             self.assertIn('overlap', status['reason'])
 
-    def check_cpu_models(self, matching_mode, loop_detection=False):
+    def check_cpu_models(self, matching_mode, loop_detection=False, seeded=False):
         cli = self.cli()
         class Model:
             def __init__(self, ids, undistorted=False):
@@ -248,6 +387,7 @@ class FullCameraCliTests(unittest.TestCase):
             match_exhaustive=lambda *a, **k: None, incremental_mapping=lambda *a, **k: models,
             undistort_images=undistort, Reconstruction=lambda path: undistorted[str(path)])
         def extract(*args, **kwargs):
+            self.assertFalse(seeded, 'Seeded attempt must reuse the copied database features')
             self.assertEqual(os.environ['CUDA_VISIBLE_DEVICES'], '')
             self.assertEqual(os.environ['OMP_NUM_THREADS'], '4')
             self.assertFalse(kwargs['extraction_options'].use_gpu)
@@ -256,6 +396,7 @@ class FullCameraCliTests(unittest.TestCase):
             self.assertEqual((kwargs['extraction_options'].max_image_size,
                               kwargs['extraction_options'].sift.max_num_features), expected)
         def match(*args, **kwargs):
+            self.assertFalse(seeded, 'Seeded attempt must reuse the copied database matches')
             matching_calls.append('exhaustive')
             self.assertFalse(kwargs['matching_options'].use_gpu)
             self.assertEqual(kwargs['device'], 'cpu')
@@ -273,6 +414,11 @@ class FullCameraCliTests(unittest.TestCase):
         def mapping(*args, **kwargs):
             self.assertFalse(kwargs['options'].ba_use_gpu)
             self.assertEqual(kwargs['options'].ba_global_backend, 'ceres')
+            self.assertEqual(kwargs['options'].min_model_size, 10 if seeded else 3)
+            if seeded:
+                options = kwargs['options']
+                self.assertEqual((options.ba_refine_focal_length, options.ba_refine_principal_point,
+                                  options.ba_refine_extra_params), (False, False, False))
             return models
         fake.extract_features, fake.match_exhaustive, fake.incremental_mapping = extract, match, mapping
         fake.match_sequential = sequential
@@ -286,14 +432,24 @@ class FullCameraCliTests(unittest.TestCase):
                 args.vocab_tree_path = str(root / 'vocab_tree.bin')
                 Path(args.vocab_tree_path).write_bytes(b'vocab-tree-fixture')
                 expected_vocab_tree = str(Path(args.vocab_tree_path).resolve())
+            if seeded:
+                args.seed_database_run, args.fixed_intrinsics_from, args.min_model_size = 'seed', 'component_000', 10
             if matching_mode == 'sequential':
                 args.max_image_size, args.max_features = 1600, 8192
             original_manifest = (audit / 'frame_manifest.json').read_bytes()
             with patch.object(cli, 'evaluate_resources', return_value={'resource_ready': True}), \
                     patch.dict('sys.modules', {'pycolmap': fake}), \
                     patch.dict(os.environ), \
-                    patch('room_reconstruction.poses.observation_residuals', return_value=[.1, .5]):
+                    patch('room_reconstruction.poses.observation_residuals', return_value=[.1, .5]), \
+                    patch.object(cli, 'prepare_seed_database', return_value={'seed_database_run': 'seed'}) as seed:
                 report = cli.run_full(root, run, args)
+            self.assertEqual(seed.called, seeded)
+            self.assertEqual(report['camera_policy']['min_model_size'], 10 if seeded else 3)
+            self.assertEqual(report['camera_policy']['intrinsics_refinement'], 'frozen' if seeded else 'refined')
+            if seeded:
+                self.assertEqual(report['camera_policy']['seed']['seed_database_run'], 'seed')
+                self.assertEqual(json.loads((run / 'manifest.json').read_text())['camera_policy']['min_model_size'], 10)
+                return
             self.assertEqual(matching_calls, [matching_mode])
             parent_manifest = json.loads((run / 'manifest.json').read_text())
             self.assertEqual(parent_manifest['arguments']['matching'], matching_mode)
