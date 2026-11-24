@@ -47,16 +47,16 @@ def prepare_seed_database(p, root, run, args, frames, audit_manifest_sha256):
     shutil.copy2(source, database)
     provenance = {'seed_database_run': args.seed_database_run, 'seed_database_sha256': seed_sha,
                   'copied_database_sha256': sha256_file(database), 'fixed_intrinsics': None, 'reverified_pairs': None}
-    db = p.Database(database)
+    db = p.Database.open(database)
     try:
-        names = {image.name for image in db.read_all_images().values()}
+        names = {image.name for image in db.read_all_images()}
         if names != {Path(row['image_path']).name for row in frames}:
             raise ValueError('Seed database image names differ from the audited frames')
         cameras = db.read_all_cameras()
         if len(cameras) != 1:
             raise ValueError('Seed database must hold exactly one shared camera')
         if args.fixed_intrinsics_from:
-            (db_camera,) = cameras.values()
+            (db_camera,) = cameras
             fixed = p.Reconstruction(seed / 'components' / args.fixed_intrinsics_from / 'primary')
             if len(fixed.cameras) != 1:
                 raise ValueError('Fixed intrinsics component must hold exactly one camera')
@@ -72,10 +72,12 @@ def prepare_seed_database(p, root, run, args, frames, audit_manifest_sha256):
         db.close()
     if args.fixed_intrinsics_from:
         progress(run, 'CPU re-verification of seeded matches with frozen intrinsics')
-        p.geometric_verification(database, verifier_options=p.GeometricVerifierOptions(num_threads=args.threads))
-        db = p.Database(database)
+        verifier = p.GeometricVerifierOptions()
+        verifier.num_threads = args.threads
+        p.geometric_verification(database, verifier_options=verifier)
+        db = p.Database.open(database)
         try:
-            provenance['reverified_pairs'] = int(db.num_verified_image_pairs)
+            provenance['reverified_pairs'] = int(db.num_verified_image_pairs())
         finally:
             db.close()
         if provenance['reverified_pairs'] <= 0:

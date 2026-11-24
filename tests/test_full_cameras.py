@@ -160,24 +160,27 @@ class FullCameraCliTests(unittest.TestCase):
         db_cameras = db_cameras if db_cameras is not None else {1: camera(params=[1., 1., 1., 1., 0., 0., 0., 0.])}
         component_camera = component_camera or camera(camera_id=7)
         class Database:
-            def __init__(self, path):
-                self.path = Path(path); calls.append(('open', self.path.name))
+            def __init__(self, *args):
+                raise TypeError('pycolmap._core.Database: No constructor defined!')
+            @classmethod
+            def open(cls, path):
+                db = object.__new__(cls); db.path = Path(path); calls.append(('open', db.path.name))
+                return db
             def read_all_images(self):
-                return {i + 1: SimpleNamespace(name=name) for i, name in enumerate(names)}
+                return [SimpleNamespace(name=name) for name in names]
             def read_all_cameras(self):
-                return db_cameras
+                return list(db_cameras.values())
             def update_camera(self, value):
                 calls.append('update'); updated.append(dict(vars(value)))
             def clear_two_view_geometries(self):
                 calls.append('clear')
-            @property
             def num_verified_image_pairs(self):
                 return 42
             def close(self):
                 calls.append('close')
         fake = SimpleNamespace(Database=Database,
             Reconstruction=lambda path: SimpleNamespace(cameras={7: component_camera}),
-            GeometricVerifierOptions=lambda **k: SimpleNamespace(**k),
+            GeometricVerifierOptions=lambda: SimpleNamespace(),
             geometric_verification=lambda database_path, **k: calls.append(('verify', k['verifier_options'].num_threads)))
         return fake, calls, updated
 
