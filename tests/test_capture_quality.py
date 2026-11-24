@@ -109,6 +109,11 @@ class CaptureQualityTests(unittest.TestCase):
         self.assertIn("Perlu rekam ulang", page)
         self.assertIn("0:02", page)
 
+    def test_html_subsecond_segment_range_is_not_zero_width(self):
+        frames = series(0.0, 5.0)
+        report = build_capture_report(frames, (0.0, 5.0), {frames[0]["frame_id"]})
+        self.assertIn("0:00–0:01", render_capture_report_html(report, "job", {}))
+
 
 if __name__ == "__main__":
     unittest.main()

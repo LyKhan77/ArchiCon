@@ -79,6 +79,17 @@
           <div class="section-intro status-intro"><div><p class="eyebrow">Status proses</p><h2 id="phase-title">Menyiapkan rekonstruksi</h2></div><div><span id="execution-badge" class="status-label">—</span><button class="button tertiary" id="resume-job" hidden>Lanjutkan proses →</button></div></div>
           <p id="telemetry-note" class="inline-notice" hidden></p>
           <div class="metrics"><div><span>Frame terdaftar</span><strong id="metric-frames">—</strong></div><div><span>Gap kamera</span><strong id="metric-gaps">—</strong></div><div><span id="elapsed-label">Durasi stage</span><strong id="metric-elapsed">—</strong></div><div><span>Review kualitas</span><strong id="metric-review" class="metric-text">Belum dinilai</strong></div></div>
+          <section id="capture-quality" class="capture-quality" hidden aria-labelledby="capture-quality-title">
+            <div class="quality-heading"><div><h3 id="capture-quality-title">Kualitas Rekaman</h3><p id="quality-score">—</p></div><div class="quality-actions"><span id="quality-status" class="status-label">—</span><a id="quality-download" class="button tertiary" href="#" download>Unduh laporan (HTML) ↓</a></div></div>
+            <div id="quality-timeline" class="quality-timeline" role="group" aria-label="Timeline kualitas rekaman"></div>
+            <div class="quality-axis"><span id="quality-axis-start">0:00</span><span id="quality-axis-end">—</span></div>
+            <ul class="quality-legend"><li><span class="quality-key ok"></span>Terpakai</li><li><span class="quality-key risk"></span>Berisiko · belum dikonfirmasi</li><li><span class="quality-key gap"></span>Gap terkonfirmasi</li></ul>
+            <div class="quality-body">
+              <div><h4 class="quality-subheading">Segmen bermasalah</h4><p id="quality-empty" class="muted" hidden>Tidak ada segmen bermasalah.</p><ul id="quality-list" class="quality-list"></ul></div>
+              <div class="quality-player"><h4 class="quality-subheading">Video sumber</h4><p id="quality-video-hint" class="muted">Pilih segmen untuk memutar bagian video tersebut.</p><video id="quality-video" controls preload="metadata" playsinline hidden></video><p id="quality-video-error" class="helper" hidden>Codec preview tidak didukung browser.</p></div>
+            </div>
+            <p class="helper">Blur, pencahayaan, dan gerakan adalah metrik proxy, bukan label semantik. Kaca, pantulan, dan objek bergerak tidak dideteksi otomatis.</p>
+          </section>
           <div class="progress-grid"><div><h3 class="block-heading">Tahapan rekonstruksi</h3><ol id="stage-list" class="stage-list"></ol><p class="helper">Status berdasarkan catatan proses. Durasi tiap stage bervariasi.</p></div><div><h3 class="block-heading">Preview dari proses</h3><div id="live-previews" class="live-previews"><p class="muted">Contact sheet dan render muncul setelah stage terkait selesai.</p></div></div></div>
           <details class="log-panel"><summary>Log proses <span>Detail teknis</span></summary><pre id="process-log">Belum ada log.</pre></details>
         </div>

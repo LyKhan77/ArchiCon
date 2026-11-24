@@ -4,6 +4,14 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 
 ## [Unreleased]
 
+### Capture quality report — 2026-11-24
+
+- Added a "Kualitas Rekaman" section to the dashboard Progress tab for the person who recorded the video. It shows a usable-frame score, a timeline of problem segments, a list sorted with re-record items first, and click-to-seek in the source video.
+- The report starts as "at risk / unconfirmed" from the S02 audit metrics, then becomes "confirmed" after S03 using the frames that cameras did not register. Reasons (blur, too dark, too bright, moving too fast, unknown cause) are proxies. Glass, reflections and moving objects are not detected.
+- The report is descriptive only. It never drops frames or changes sampling. Only confirmed gaps of at least 1 s with a measured primary reason are listed for re-recording.
+- "Unduh laporan (HTML)" exports one offline file with inline thumbnails and no external URL. The report JSON is also kept at `outputs/jobs/JOB/qa/capture-quality.json`.
+- `src/room_reconstruction/capture_quality.py` is part of the remote sync manifest, because the progress snapshot runs on the server.
+
 ### Manual review UI — 2026-10-29
 
 - Added a simple global review session to the dashboard Hasil akhir tab with local evidence links and Accept, Need review, or Reject/perlu rekaman ulang choices.

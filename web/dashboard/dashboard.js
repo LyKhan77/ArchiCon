@@ -78,6 +78,39 @@ function renderHistory(jobs){
   $('job-list').innerHTML=jobs.length?jobs.map(j=>`<button class="job-item${j.job_id===state.selected?' active':''}" data-job="${esc(j.job_id)}"${j.job_id===state.selected?' aria-current="true"':''}><strong>${esc(j.job_id)}</strong><small><span class="state-dot ${esc(j.execution_status)}"></span>${esc(execution[j.execution_status]||j.execution_status)}</small></button>`).join(''):'<p class="muted sidebar-empty">Belum ada rekonstruksi.</p>';
 }
 function stageRow(label,status,detail,time,index){return `<li class="${esc(status)}"><span class="stage-marker">${status==='passed'?'✓':status==='running'?'·':status==='failed'?'!':index}</span><div><strong>${esc(label)}</strong><small>${esc(detail)}</small></div><span class="stage-time">${esc(time||'')}</span></li>`;}
+const mmss=w=>Math.floor(w/60)+':'+String(w%60).padStart(2,'0');
+const clock=n=>mmss(Math.round(n));
+const timeRange=(a,b)=>mmss(Math.floor(a))+'–'+mmss(Math.ceil(b));
+const reasonLabels={blur:'Blur',dark:'Terlalu gelap',bright:'Terlalu terang',fast:'Gerakan terlalu cepat',unknown:'Penyebab tidak diketahui'};
+const severityLabels={berat:'Berat',sedang:'Sedang',ringan:'Ringan'};
+function renderCaptureQuality(){
+  const job=state.job;const report=job?.capture_quality;const box=$('capture-quality');
+  box.hidden=!report;if(!report)return;
+  const key=job.job_id+JSON.stringify(report);if(box.dataset.key===key)return;box.dataset.key=key;
+  const confirmed=report.status==='confirmed';
+  $('quality-status').textContent=confirmed?'Terkonfirmasi setelah estimasi kamera':'Berisiko · belum dikonfirmasi';
+  $('quality-status').className='status-label '+(confirmed?'confirmed':'risk');
+  $('quality-score').textContent=`${report.usable_percent.toFixed(1)}% frame terpakai · ${report.frames_usable} dari ${report.frames_total} frame`+(confirmed?` · ${report.rerecord_count} bagian perlu rekam ulang`:' · konfirmasi setelah estimasi kamera');
+  const [start,end]=report.range_seconds;const span=Math.max(end-start,1e-9);
+  const label=s=>`${s.status==='risk'?'Berisiko':'Gap'} ${timeRange(s.start_seconds,s.end_seconds)} · ${reasonLabels[s.primary_reason]||s.primary_reason}`;
+  $('quality-timeline').innerHTML=[...report.segments].sort((a,b)=>a.start_seconds-b.start_seconds).map(s=>`<button type="button" class="quality-seg" data-status="${esc(s.status)}" data-start="${Number(s.start_seconds)}" style="left:${(100*(s.start_seconds-start)/span).toFixed(2)}%;width:${Math.max(.6,100*s.duration_seconds/span).toFixed(2)}%" aria-label="${esc(label(s))}" title="${esc(label(s))}"></button>`).join('');
+  $('quality-axis-start').textContent=clock(start);$('quality-axis-end').textContent=clock(end);
+  const ordered=[...report.segments].sort((a,b)=>(b.rerecord-a.rerecord)||(b.duration_seconds-a.duration_seconds));
+  $('quality-empty').hidden=ordered.length>0;
+  $('quality-list').innerHTML=ordered.map(s=>`<li><button type="button" class="quality-item" data-start="${Number(s.start_seconds)}" data-status="${esc(s.status)}">${s.thumbnail_path?`<img src="${artifact(job.job_id,s.thumbnail_path)}" alt="" loading="lazy">`:'<span class="quality-thumb-empty" aria-hidden="true"></span>'}<span class="quality-text"><strong>${timeRange(s.start_seconds,s.end_seconds)} · ${esc(reasonLabels[s.primary_reason]||s.primary_reason)}${s.rerecord?'<span class="quality-tag">Rekam ulang</span>':''}</strong><small>${s.status==='risk'?'Berisiko':'Gap'} · ${esc(severityLabels[s.severity]||s.severity)} · ${Number(s.duration_seconds).toFixed(1)} dtk · ${Number(s.frames)} frame</small><span>${esc(s.guidance)}</span></span></button></li>`).join('');
+  $('quality-download').href='/api/jobs/'+encodeURIComponent(job.job_id)+'/capture-report';
+  const video=$('quality-video');const src=job.input_path?'/api/video?path='+encodeURIComponent(job.input_path):'';
+  if(video.dataset.src!==src){video.dataset.src=src;video.hidden=true;$('quality-video-hint').hidden=false;$('quality-video-error').hidden=true;if(src)video.src=src;else video.removeAttribute('src');}
+}
+function seekQuality(event){
+  const target=event.target.closest('[data-start]');if(!target)return;
+  const video=$('quality-video');if(!video.dataset.src)return;
+  const time=Number(target.dataset.start);
+  for(const item of document.querySelectorAll('.quality-item'))item.toggleAttribute('aria-current',item.dataset.start===target.dataset.start);
+  video.hidden=false;$('quality-video-hint').hidden=true;
+  if(video.readyState>=1)video.currentTime=time;else video.addEventListener('loadedmetadata',()=>{video.currentTime=time;},{once:true});
+  video.focus({preventScroll:true});video.scrollIntoView({block:'nearest'});
+}
 function renderProgress(){
   const job=state.job;$('progress-empty').hidden=!!job;$('progress-content').hidden=!job;if(!job)return;
   const status=job.execution_status;const phase=job.phase?.phase;
@@ -106,6 +139,7 @@ function renderProgress(){
   const key=JSON.stringify(job.previews);
   if($('live-previews').dataset.key!==key){$('live-previews').dataset.key=key;$('live-previews').innerHTML=job.previews.length?job.previews.map(p=>`<figure class="preview-figure"><a href="${artifact(job.job_id,p.path)}" target="_blank" rel="noopener"><img src="${artifact(job.job_id,p.path)}" alt="${esc(p.label)}" loading="lazy"></a><figcaption>${esc(p.label)}</figcaption></figure>`).join(''):'<p class="muted">Contact sheet dan render muncul setelah stage terkait selesai.</p>';}
   $('process-log').textContent=job.log.trim()||'Belum ada log.';
+  renderCaptureQuality();
 }
 function outputMode(mode){state.outputTab=mode;$('show-tour').classList.toggle('selected',mode==='tour');$('show-plan').classList.toggle('selected',mode==='plan');$('tour-frame').hidden=mode!=='tour';$('plan-grid').hidden=mode!=='plan';}
 function reviewDecision(){return document.querySelector('input[name="review-decision"]:checked')?.value||'';}
@@ -191,6 +225,8 @@ $('review-form').addEventListener('submit',async event=>{
   catch(error){$('review-validation').textContent=error.message;$('review-validation').hidden=false;}
   finally{state.submitting=false;button.disabled=false;}
 });
+$('quality-timeline').addEventListener('click',seekQuality);$('quality-list').addEventListener('click',seekQuality);
+$('quality-video').addEventListener('error',()=>{$('quality-video-error').hidden=false;});
 $('show-tour').addEventListener('click',()=>outputMode('tour'));$('show-plan').addEventListener('click',()=>outputMode('plan'));
 $('scope-kind').addEventListener('change',updateScopeFields);
 async function init(){

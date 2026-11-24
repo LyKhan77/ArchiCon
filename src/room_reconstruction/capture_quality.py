@@ -104,6 +104,12 @@ def _clock(seconds: float) -> str:
     return f"{whole // 60}:{whole % 60:02d}"
 
 
+def _range(start: float, end: float) -> str:
+    """Floor/ceil so a sub-second segment never reads as 0:00–0:00."""
+    import math
+    return f"{_clock(math.floor(start))}–{_clock(math.ceil(end))}"
+
+
 def _timeline(report: dict) -> str:
     start, end = report["range_seconds"]
     span = max(end - start, 1e-9)
@@ -113,7 +119,7 @@ def _timeline(report: dict) -> str:
         width = max(0.4, 100 * segment["duration_seconds"] / span)
         label = "Berisiko" if segment["status"] == "risk" else "Gap"
         bars.append(f'<span class="seg {segment["status"]}" style="left:{left:.2f}%;width:{width:.2f}%" '
-                    f'title="{label} {_clock(segment["start_seconds"])}–{_clock(segment["end_seconds"])}"></span>')
+                    f'title="{label} {_range(segment["start_seconds"], segment["end_seconds"])}"></span>')
     return (f'<div class="timeline" role="img" aria-label="Timeline {_clock(start)}–{_clock(end)}">{"".join(bars)}</div>'
             f'<div class="axis"><span>{_clock(start)}</span><span>{_clock(end)}</span></div>'
             '<p class="legend"><span class="key ok"></span>Terpakai <span class="key risk"></span>Berisiko '
@@ -131,14 +137,14 @@ def render_capture_report_html(report: dict, job_id: str, thumbnails: dict[str, 
                   f'src="data:image/jpeg;base64,{base64.b64encode(image).decode()}">' if image else "")
         tag = '<span class="tag">Rekam ulang</span>' if segment["rerecord"] else ""
         return (f'<article class="item {segment["status"]}">{figure}<div><h3>'
-                f'{_clock(segment["start_seconds"])}–{_clock(segment["end_seconds"])} · '
+                f'{_range(segment["start_seconds"], segment["end_seconds"])} · '
                 f'{escape(LABELS[segment["primary_reason"]])} {tag}</h3>'
                 f'<p class="meta">{escape(SEVERITY_LABELS[segment["severity"]])} · '
                 f'{segment["duration_seconds"]:.1f} dtk · {segment["frames"]} frame</p>'
                 f'<p>{escape(segment["guidance"])}</p></div></article>')
 
     rerecord = sorted((s for s in report["segments"] if s["rerecord"]), key=lambda s: s["start_seconds"])
-    rows = "".join(f'<tr><td>{_clock(s["start_seconds"])}–{_clock(s["end_seconds"])}</td>'
+    rows = "".join(f'<tr><td>{_range(s["start_seconds"], s["end_seconds"])}</td>'
                    f'<td>{escape(LABELS[s["primary_reason"]])}</td><td>{escape(s["guidance"])}</td></tr>'
                    for s in rerecord)
     table = (f'<table><thead><tr><th>Waktu</th><th>Alasan</th><th>Saran</th></tr></thead><tbody>{rows}</tbody></table>'
