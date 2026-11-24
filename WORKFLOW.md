@@ -101,7 +101,7 @@ flowchart TD
 |---|---|
 | S00/S01 | Input SHA/config resolved; model/runtime/resource gate sebelum komputasi |
 | S02 | Full-timeline keyframe, source PTS, hash RGB, audit dan contact sheet; default base 2fps dengan adaptive 4fps pada interval gerak tinggi, tanpa frame sintetis |
-| S03 | Sparse components, K/pose, undistorted RGB; sequential overlap/loop closure dapat dipakai untuk menjembatani lintasan, outlier tetap ditolak/dikarantina |
+| S03 | Sparse components, K/pose, undistorted RGB; sequential overlap/loop closure dapat dipakai untuk menjembatani lintasan, outlier tetap ditolak/dikarantina. Eksperimen kamera memakai attempt baru: `--seed-database-run` (salin database S03 selesai), `--fixed-intrinsics-from` (bekukan intrinsics + verifikasi ulang) dan `--min-model-size`; bandingkan dengan `scripts/camera_continuity_metrics.py` |
 | S04 | Mask sesuai frame/grid/hash. Kaca/manual kosong tetap unreviewed; tidak memakai polygon capture lama |
 | S05 | DA3 conditioned per komponen/window; frame/K/pose konsisten, optical-axis Z, unit map relatif |
 | S06 | Confidence/spatial/multi-view/person filtering, TSDF, GLB/PLY valid |

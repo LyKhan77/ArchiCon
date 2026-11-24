@@ -4,6 +4,26 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 
 ## [Unreleased]
 
+### Camera continuity experiment E1 — 2026-11-24
+
+- `scripts/reconstruct_full_cameras.py` gains opt-in flags for a new immutable CPU attempt:
+  - `--seed-database-run` copies the `database.db` of a finished S03 run read-only, then skips extraction and matching.
+  - `--fixed-intrinsics-from component_NNN` writes that component's calibration into the copy as a prior, clears the two-view geometries, re-verifies them, and maps with intrinsics refinement off.
+  - `--min-model-size` replaces the fixed value 3.
+  - Without these flags, behaviour is unchanged. The run's report and manifest record the settings in `camera_policy`.
+- `scripts/camera_continuity_metrics.py` compares two full camera runs and prints JSON:
+  - number of worlds and registered frames
+  - largest world span
+  - residuals
+  - maximum speed spike relative to the median
+  - which listed splits a candidate world closes; a shared boundary frame alone does not count
+- E1 on `lantai3-videopanjang`:
+  - 17 accepted worlds became 10, mostly because fragments of 3–4 frames were dropped.
+  - The speed spike fell from 9.10× to 1.50× the median.
+  - Accepted frames went from 466 to 460.
+  - 0 of 4 soft splits closed.
+  - The seed database is unchanged.
+
 ### Capture quality report — 2026-11-24
 
 - Added a "Kualitas Rekaman" section to the dashboard Progress tab for the person who recorded the video. It shows a usable-frame score, a timeline of problem segments, a list sorted with re-record items first, and click-to-seek in the source video.

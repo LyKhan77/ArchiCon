@@ -1,5 +1,32 @@
 # Progres eksekusi — 26 Oktober 2026
 
+## E1: intrinsics frozen on `lantai3-videopanjang` — 24 November 2026
+
+This attempt reuses the features and matches from the v1 S03 database (`lantai3-videopanjang_4ef3b865_S03_camera_be16b898_A001`). It re-verifies 6,729 pairs with intrinsics frozen from `component_000` (OPENCV, focal ≈ 894/891 px, replacing the prior-free default of 2304 px). It then runs incremental mapping with `min_model_size=10` on 4 CPU threads, with no GPU.
+
+- Attempt: `lantai3-videopanjang_E1_camera_A002`.
+- The failed attempt `A001` is kept. It failed because PyCOLMAP 4.2.1 opens databases with `Database.open`.
+- The seed database SHA-256 is unchanged (`32d22fd8…`).
+
+| Diagnostic | v1 baseline | E1 |
+|---|---:|---:|
+| Accepted worlds | 17 | 10 |
+| Frames in accepted worlds | 466/654 | 460/654 |
+| Largest world | 92 frames, 175–213 s | 103 frames, 175–213 s |
+| Maximum residual median / P95, native pixels | 0.93 / 2.76 | 0.88 / 2.72 |
+| Largest speed spike, relative to median | 9.10 (165 s) | 1.50 |
+| Soft splits closed (003-004, 001-006, 007-000, 000-002) | — | 0 / 4 |
+
+Accepted world spans after E1, in seconds: 3–23, 23–39, 47–52, 65–72, 78–110, 121–128, 149–164, 165–175, 175–213, 215–246.
+
+- Compared with v1, E1 drops the fragments of 3–4 frames.
+- The 110–121 and 130–138 s ranges are no longer accepted.
+- The 121–128 and 149–164 s ranges are newly registered.
+- The splits at 23, 165, 175 and 213 s are not at blur gaps, yet they remain. These are matching splits, the target of E2: quadratic overlap plus loop detection.
+- The large speed spike disappears, which suggests that freezing the calibration reduces pose jumps. This is a consistency diagnostic, not accuracy in metres.
+- No depth, mesh or tour was rebuilt from E1.
+
+
 ## Kamera pantry–workspace IT — 26 Oktober 2026
 
 Video `lantai2_part4.MOV` diaudit pada 4 FPS: 555 frame asli dari rekaman sekitar 139 detik. CPU exhaustive matching mencakup 153.735 pasangan. Baseline mengembalikan satu world dengan 553/555 frame, tetapi pemeriksaan native COLMAP menemukan lonjakan lintasan sekitar 20, 62 dan 97,8 detik meski residual/calibration gate lulus. Frame sumber sekitar sambungan pertama tetap berurutan dan overlap; coverage tinggi saja tidak membuktikan tata ruang benar.
