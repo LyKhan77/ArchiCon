@@ -31,6 +31,7 @@ src/room_reconstruction/resources.py
 src/room_reconstruction/ingestion.py
 src/room_reconstruction/legacy.py
 src/room_reconstruction/camera_geometry.py
+src/room_reconstruction/capture_quality.py
 src/room_reconstruction/poses.py
 src/room_reconstruction/localization.py
 src/room_reconstruction/depth_da3.py
