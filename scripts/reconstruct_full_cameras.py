@@ -47,7 +47,7 @@ def prepare_seed_database(p, root, run, args, frames, audit_manifest_sha256):
     shutil.copy2(source, database)
     provenance = {'seed_database_run': args.seed_database_run, 'seed_database_sha256': seed_sha,
                   'copied_database_sha256': sha256_file(database), 'fixed_intrinsics': None, 'reverified_pairs': None,
-                  'matching_policy': manifest.get('matching_policy')}
+                  'matching_policy': manifest.get('matching_policy'), 'matches_cleared': False}
     db = p.Database.open(database)
     try:
         names = {image.name for image in db.read_all_images()}
@@ -56,6 +56,11 @@ def prepare_seed_database(p, root, run, args, frames, audit_manifest_sha256):
         cameras = db.read_all_cameras()
         if len(cameras) != 1:
             raise ValueError('Seed database must hold exactly one shared camera')
+        if args.seed_features_only:
+            # Keep only seed features; this attempt computes and verifies its own matches.
+            db.clear_matches()
+            db.clear_two_view_geometries()
+            provenance['matches_cleared'] = True
         if args.fixed_intrinsics_from:
             (db_camera,) = cameras
             fixed = p.Reconstruction(seed / 'components' / args.fixed_intrinsics_from / 'primary')
@@ -66,12 +71,13 @@ def prepare_seed_database(p, root, run, args, frames, audit_manifest_sha256):
                 raise ValueError('Fixed intrinsics camera model or size differs from the seed database camera')
             camera.camera_id, camera.has_prior_focal_length = db_camera.camera_id, True
             db.update_camera(camera)
-            db.clear_two_view_geometries()
+            if not args.seed_features_only:
+                db.clear_two_view_geometries()
             provenance['fixed_intrinsics'] = {'component_id': args.fixed_intrinsics_from, 'model': camera.model_name,
                 'size': [camera.width, camera.height], 'params': [float(v) for v in camera.params]}
     finally:
         db.close()
-    if args.fixed_intrinsics_from:
+    if args.fixed_intrinsics_from and not args.seed_features_only:
         progress(run, 'CPU re-verification of seeded matches with frozen intrinsics')
         verifier = p.GeometricVerifierOptions()
         verifier.num_threads = args.threads
@@ -134,7 +140,7 @@ def run_full(root, run, args):
               'production_uses_original_validation': True, 'reconstruction_role': 'production',
               'matching_policy': {'mode': args.matching,
                   'overlap': args.overlap if args.matching == 'sequential' else None,
-                  'quadratic_overlap': False, 'loop_detection': args.loop_detection, 'device': 'cpu',
+                  'quadratic_overlap': args.quadratic_overlap, 'loop_detection': args.loop_detection, 'device': 'cpu',
                   'vocab_tree_path': str(Path(args.vocab_tree_path).resolve()) if args.vocab_tree_path else None,
                   'num_threads': args.threads},
               'camera_policy': {'min_model_size': args.min_model_size,
@@ -150,9 +156,12 @@ def run_full(root, run, args):
         progress(run, f'Seed database copied read-only from {args.seed_database_run}')
         common['camera_policy']['seed'] = prepare_seed_database(
             p, root, run, args, frames, common['audit_manifest_sha256'])
-        # Features and matches come from the seed; record its matching, not this CLI's unused options.
-        common['matching_policy'] = {'mode': 'seeded', 'seed_database_run': args.seed_database_run,
-                                     'source': common['camera_policy']['seed']['matching_policy']}
+        if args.seed_features_only:
+            common['matching_policy']['features_from_seed'] = args.seed_database_run
+        else:
+            # Features and matches come from the seed; record its matching, not this CLI's unused options.
+            common['matching_policy'] = {'mode': 'seeded', 'seed_database_run': args.seed_database_run,
+                                         'source': common['camera_policy']['seed']['matching_policy']}
     write_json(run / 'manifest.json', dict(common, stage='camera_full', source=git_snapshot(root),
         arguments=vars(args), selected_frames=frames,
         observed_timestamp_range_seconds=[frames[0]['timestamp_seconds'], frames[-1]['timestamp_seconds']]))
@@ -178,15 +187,18 @@ def run_full(root, run, args):
     database, images, sparse = run / 'database.db', run / 'images', run / 'sparse'
     sparse.mkdir()
     if args.seed_database_run:
-        progress(run, 'Seeded attempt: reuse copied features and matches; no extraction or matching')
+        progress(run, 'Seeded attempt: reuse copied features; no extraction')
     else:
         progress(run, 'CPU feature extraction; shared single camera; CUDA hidden')
         p.extract_features(database, images, camera_mode=p.CameraMode.SINGLE, reader_options=reader,
                            extraction_options=extraction, device=p.Device.cpu)
+    if args.seed_database_run and not args.seed_features_only:
+        progress(run, 'Seeded attempt: reuse copied matches; no matching')
+    else:
         if args.matching == 'sequential':
             pairing = p.SequentialPairingOptions()
             pairing.overlap, pairing.num_threads = args.overlap, args.threads
-            pairing.quadratic_overlap = False
+            pairing.quadratic_overlap = args.quadratic_overlap
             pairing.loop_detection = args.loop_detection
             if args.loop_detection:
                 if not args.vocab_tree_path:
@@ -306,6 +318,9 @@ def main(argv=None):
     parser.add_argument('--seed-database-run', help='Copy features/matches from a finished full camera run')
     parser.add_argument('--fixed-intrinsics-from', help='Seed component whose calibration is frozen (component_NNN)')
     parser.add_argument('--min-model-size', type=int, default=3)
+    parser.add_argument('--seed-features-only', action='store_true',
+                        help='Reuse only seed features; clear seed matches and run the matching options')
+    parser.add_argument('--quadratic-overlap', action='store_true')
     args = parser.parse_args(argv)
     try:
         run = create_run_dir(ROOT.resolve(), args.run_id)
@@ -317,7 +332,9 @@ def main(argv=None):
             raise ValueError('Threads, max-image-size, max-features and overlap must be positive')
         if args.min_model_size < 1:
             raise ValueError('min-model-size must be at least 1')
-        if args.seed_database_run and (args.loop_detection or args.vocab_tree_path or args.matching != 'exhaustive'):
+        if args.seed_features_only and not args.seed_database_run:
+            raise ValueError('seed-features-only requires --seed-database-run')
+        if args.seed_database_run and not args.seed_features_only and (args.loop_detection or args.vocab_tree_path or args.matching != 'exhaustive'):
             raise ValueError('A seeded attempt reuses the seed matches; new matching options are refused')
         if args.fixed_intrinsics_from and not args.seed_database_run:
             raise ValueError('fixed-intrinsics-from requires --seed-database-run')

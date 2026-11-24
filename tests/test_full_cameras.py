@@ -139,7 +139,8 @@ class FullCameraCliTests(unittest.TestCase):
         args = SimpleNamespace(config='config.yaml', threads=4, audit_run='audit', run_id='full',
                                max_image_size=960, max_features=4096, camera_model='OPENCV',
                                matching='exhaustive', overlap=16, loop_detection=False,
-                               seed_database_run=None, fixed_intrinsics_from=None, min_model_size=3)
+                               seed_database_run=None, fixed_intrinsics_from=None, min_model_size=3,
+                               seed_features_only=False, quadratic_overlap=False)
         return audit, run, args
 
     def setup_seed(self, root, manifest_sha=None, status='camera_passed'):
@@ -175,6 +176,8 @@ class FullCameraCliTests(unittest.TestCase):
                 calls.append('update'); updated.append(dict(vars(value)))
             def clear_two_view_geometries(self):
                 calls.append('clear')
+            def clear_matches(self):
+                calls.append('clear_matches')
             def num_verified_image_pairs(self):
                 return 42
             def close(self):
@@ -282,6 +285,37 @@ class FullCameraCliTests(unittest.TestCase):
             self.assertEqual(provenance['reverified_pairs'], 42)
             self.assertEqual(provenance['matching_policy'], {'mode': 'sequential', 'overlap': 32})
 
+    def test_features_only_requires_seed(self):
+        cli = self.cli()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            with patch.object(cli, 'ROOT', root), patch.object(cli, 'run_full') as run:
+                result = cli.main(['--audit-run', 'audit', '--run-id', 'new_full', '--seed-features-only'])
+            self.assertEqual(result, 2)
+            run.assert_not_called()
+            self.assertIn('seed', json.loads((root / 'outputs/new_full/status.json').read_text())['reason'])
+
+    def test_features_only_clears_matches_and_skips_reverify(self):
+        cli = self.cli()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            _, run, args = self.setup_run(root)
+            seed = self.setup_seed(root)
+            before = sha256_file(seed / 'database.db')
+            args.seed_database_run, args.fixed_intrinsics_from, args.seed_features_only = 'seed', 'component_000', True
+            fake, calls, updated = self.fake_seed_colmap()
+            provenance = self.seed_call(cli, root, run, args, fake)
+            self.assertEqual(sha256_file(seed / 'database.db'), before)
+            self.assertIn('clear_matches', calls)
+            self.assertIn('clear', calls)
+            self.assertTrue(updated[0]['has_prior_focal_length'])
+            self.assertFalse(any(isinstance(c, tuple) and c[0] == 'verify' for c in calls))
+            self.assertTrue(provenance['matches_cleared'])
+            self.assertIsNone(provenance['reverified_pairs'])
+
+    def test_seeded_features_only_runs_sequential_matching(self):
+        self.check_cpu_models('sequential', loop_detection=True, seeded=True, features_only=True)
+
     def test_seed_rejects_new_matching_flags(self):
         cli = self.cli()
         for extra in (['--loop-detection'], ['--vocab-tree-path', 'vocab.bin'], ['--matching', 'sequential']):
@@ -364,7 +398,7 @@ class FullCameraCliTests(unittest.TestCase):
             status = json.loads((root / 'outputs/new_full/status.json').read_text())
             self.assertIn('overlap', status['reason'])
 
-    def check_cpu_models(self, matching_mode, loop_detection=False, seeded=False):
+    def check_cpu_models(self, matching_mode, loop_detection=False, seeded=False, features_only=False):
         cli = self.cli()
         class Model:
             def __init__(self, ids, undistorted=False):
@@ -414,18 +448,19 @@ class FullCameraCliTests(unittest.TestCase):
             self.assertEqual((kwargs['extraction_options'].max_image_size,
                               kwargs['extraction_options'].sift.max_num_features), expected)
         def match(*args, **kwargs):
-            self.assertFalse(seeded, 'Seeded attempt must reuse the copied database matches')
+            self.assertFalse(seeded and not features_only, 'Seeded attempt must reuse the copied database matches')
             matching_calls.append('exhaustive')
             self.assertFalse(kwargs['matching_options'].use_gpu)
             self.assertEqual(kwargs['device'], 'cpu')
         def sequential(*args, **kwargs):
             matching_calls.append('sequential')
+            self.assertFalse(seeded and not features_only, 'Seeded attempt must reuse the copied database matches')
             self.assertFalse(kwargs['matching_options'].use_gpu)
             self.assertEqual(kwargs['device'], 'cpu')
             pairing = kwargs['pairing_options']
             self.assertEqual(pairing.overlap, 16)
             self.assertEqual(pairing.num_threads, 4)
-            self.assertFalse(pairing.quadratic_overlap)
+            self.assertEqual(pairing.quadratic_overlap, features_only)
             self.assertEqual(pairing.loop_detection, loop_detection)
             if loop_detection:
                 self.assertEqual(pairing.vocab_tree_path, expected_vocab_tree)
@@ -452,6 +487,7 @@ class FullCameraCliTests(unittest.TestCase):
                 expected_vocab_tree = str(Path(args.vocab_tree_path).resolve())
             if seeded:
                 args.seed_database_run, args.fixed_intrinsics_from, args.min_model_size = 'seed', 'component_000', 10
+                args.seed_features_only = args.quadratic_overlap = features_only
             if matching_mode == 'sequential':
                 args.max_image_size, args.max_features = 1600, 8192
             original_manifest = (audit / 'frame_manifest.json').read_bytes()
@@ -465,6 +501,13 @@ class FullCameraCliTests(unittest.TestCase):
             self.assertEqual(seed.called, seeded)
             self.assertEqual(report['camera_policy']['min_model_size'], 10 if seeded else 3)
             self.assertEqual(report['camera_policy']['intrinsics_refinement'], 'frozen' if seeded else 'refined')
+            if features_only:
+                self.assertEqual(matching_calls, ['sequential'])
+                self.assertEqual(report['matching_policy']['mode'], 'sequential')
+                self.assertEqual(report['matching_policy']['features_from_seed'], 'seed')
+                self.assertTrue(report['matching_policy']['quadratic_overlap'])
+                self.assertTrue(report['matching_policy']['loop_detection'])
+                return
             if seeded:
                 self.assertEqual(report['camera_policy']['seed']['seed_database_run'], 'seed')
                 self.assertEqual(report['matching_policy'], {'mode': 'seeded', 'seed_database_run': 'seed',
