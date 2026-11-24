@@ -97,3 +97,77 @@ def build_capture_report(frames: list[dict], range_seconds: tuple[float, float],
             "usable_percent": round(100.0 * usable / total, 1) if total else 0.0,
             "segments": segments, "rerecord_count": sum(segment["rerecord"] for segment in segments),
             "limitations": list(LIMITATIONS)}
+
+
+def _clock(seconds: float) -> str:
+    whole = int(round(seconds))
+    return f"{whole // 60}:{whole % 60:02d}"
+
+
+def _timeline(report: dict) -> str:
+    start, end = report["range_seconds"]
+    span = max(end - start, 1e-9)
+    bars = []
+    for segment in report["segments"]:
+        left = 100 * (segment["start_seconds"] - start) / span
+        width = max(0.4, 100 * segment["duration_seconds"] / span)
+        label = "Berisiko" if segment["status"] == "risk" else "Gap"
+        bars.append(f'<span class="seg {segment["status"]}" style="left:{left:.2f}%;width:{width:.2f}%" '
+                    f'title="{label} {_clock(segment["start_seconds"])}–{_clock(segment["end_seconds"])}"></span>')
+    return (f'<div class="timeline" role="img" aria-label="Timeline {_clock(start)}–{_clock(end)}">{"".join(bars)}</div>'
+            f'<div class="axis"><span>{_clock(start)}</span><span>{_clock(end)}</span></div>'
+            '<p class="legend"><span class="key ok"></span>Terpakai <span class="key risk"></span>Berisiko '
+            '<span class="key gap"></span>Gap terkonfirmasi</p>')
+
+
+def render_capture_report_html(report: dict, job_id: str, thumbnails: dict[str, bytes]) -> str:
+    """One offline HTML file for the surveyor; thumbnails inline, no external URL."""
+    import base64
+    from html import escape
+
+    def item(segment: dict) -> str:
+        image = thumbnails.get(segment.get("thumbnail_path") or "")
+        figure = (f'<img alt="Frame {escape(_clock(segment["start_seconds"]))}" '
+                  f'src="data:image/jpeg;base64,{base64.b64encode(image).decode()}">' if image else "")
+        tag = '<span class="tag">Rekam ulang</span>' if segment["rerecord"] else ""
+        return (f'<article class="item {segment["status"]}">{figure}<div><h3>'
+                f'{_clock(segment["start_seconds"])}–{_clock(segment["end_seconds"])} · '
+                f'{escape(LABELS[segment["primary_reason"]])} {tag}</h3>'
+                f'<p class="meta">{escape(SEVERITY_LABELS[segment["severity"]])} · '
+                f'{segment["duration_seconds"]:.1f} dtk · {segment["frames"]} frame</p>'
+                f'<p>{escape(segment["guidance"])}</p></div></article>')
+
+    rerecord = sorted((s for s in report["segments"] if s["rerecord"]), key=lambda s: s["start_seconds"])
+    rows = "".join(f'<tr><td>{_clock(s["start_seconds"])}–{_clock(s["end_seconds"])}</td>'
+                   f'<td>{escape(LABELS[s["primary_reason"]])}</td><td>{escape(s["guidance"])}</td></tr>'
+                   for s in rerecord)
+    table = (f'<table><thead><tr><th>Waktu</th><th>Alasan</th><th>Saran</th></tr></thead><tbody>{rows}</tbody></table>'
+             if rows else '<p class="muted">Tidak ada bagian yang perlu direkam ulang.</p>')
+    items = "".join(item(s) for s in report["segments"]) or f'<p class="muted">{EMPTY_TEXT}</p>'
+    limits = "".join(f"<li>{escape(text)}</li>" for text in report["limitations"])
+    css = (":root{color-scheme:dark}body{margin:0;background:#161616;color:#f4f4f4;"
+           "font:14px/1.5 'IBM Plex Sans',system-ui,sans-serif;letter-spacing:.16px}"
+           "main{max-width:960px;margin:0 auto;padding:40px 24px}h1{font-weight:300;font-size:32px;margin:0 0 8px}"
+           "h2{font-weight:400;font-size:20px;border-bottom:1px solid #525252;padding-bottom:8px;margin:32px 0 16px}"
+           "h3{font-size:16px;font-weight:400;margin:0}.muted,.meta{color:#a8a8a8}.status{display:inline-block;"
+           "border:1px solid #525252;padding:2px 8px;margin-right:12px}.score{font-size:24px;font-weight:300}"
+           ".timeline{position:relative;height:28px;background:#0f62fe;margin-top:16px}"
+           ".seg{position:absolute;top:0;bottom:0}.seg.risk,.key.risk{background:repeating-linear-gradient("
+           "45deg,#f1c21b 0 4px,#161616 4px 8px)}.seg.gap,.key.gap{background:#161616;border:1px dashed #8d8d8d}"
+           ".key{display:inline-block;width:14px;height:14px;vertical-align:-2px;margin:0 6px 0 16px}"
+           ".key.ok{background:#0f62fe;margin-left:0}.axis{display:flex;justify-content:space-between;color:#a8a8a8}"
+           "table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid #393939;"
+           "vertical-align:top}th{color:#c6c6c6;font-weight:400}.item{display:grid;grid-template-columns:160px 1fr;"
+           "gap:16px;padding:16px 0;border-bottom:1px solid #393939}.item img{width:160px;height:auto}"
+           ".item p{margin:4px 0}.tag{border:1px solid #f1c21b;color:#f1c21b;font-size:12px;padding:0 6px;"
+           "margin-left:8px}@media(max-width:600px){.item{grid-template-columns:1fr}}"
+           "@media print{body{background:#fff;color:#161616}}")
+    return ("<!doctype html><html lang=\"id\"><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            f"<title>Laporan Kualitas Rekaman — {escape(job_id)}</title><style>{css}</style></head><body><main>"
+            f"<h1>Laporan Kualitas Rekaman — {escape(job_id)}</h1>"
+            f'<p><span class="status">{escape(STATUS_LABELS[report["status"]])}</span>'
+            f'<span class="score">{report["usable_percent"]:.1f}% frame terpakai</span> '
+            f'<span class="muted">({report["frames_usable"]} dari {report["frames_total"]})</span></p>'
+            f"{_timeline(report)}<h2>Perlu rekam ulang</h2>{table}"
+            f"<h2>Semua segmen bermasalah</h2>{items}<h2>Batasan</h2><ul>{limits}</ul></main></body></html>")

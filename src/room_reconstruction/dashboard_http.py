@@ -33,6 +33,11 @@ def make_server(service, *, port=8765):
             self._headers(status,'application/json; charset=utf-8',len(payload))
             if self.command!='HEAD':self.wfile.write(payload)
 
+        def _send(self,status,body,kind,filename=None):
+            headers={'Content-Disposition':'attachment; filename="'+re.sub(r'[^A-Za-z0-9_.-]','_',filename)+'"'} if filename else {}
+            self._headers(status,kind,len(body),headers)
+            if self.command!='HEAD':self.wfile.write(body)
+
         def _guard(self,mutate=False):
             hosts={f'127.0.0.1:{self.server.server_port}',f'localhost:{self.server.server_port}'}
             host=self.headers.get('Host','')
@@ -96,6 +101,10 @@ def make_server(service, *, port=8765):
                 if path=='/api/inputs':return self._json(200,service.inputs())
                 if path=='/api/jobs':return self._json(200,dict(jobs=service.jobs(),control=service.control()))
                 if path=='/api/video':return self._file(service.input_file(arg('path')))
+                match=re.fullmatch(r'/api/jobs/([A-Za-z0-9_-]+)/capture-report',path)
+                if match:
+                    jid=match.group(1)
+                    return self._send(200,service.capture_report_html(jid).encode(),'text/html; charset=utf-8','kualitas-rekaman-'+jid+'.html')
                 match=re.fullmatch(r'/api/jobs/([A-Za-z0-9_-]+)(/artifact|/package)?',path)
                 if match:
                     jid,suffix=match.groups()

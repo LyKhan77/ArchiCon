@@ -17,6 +17,7 @@ import zipfile
 
 import yaml
 
+from .capture_quality import render_capture_report_html
 from .dashboard_snapshot import read_json, snapshot, tail
 from .pipeline_cli import register_job
 from .pipeline_layout import job_dir, validate_job_id
@@ -185,6 +186,20 @@ class DashboardService:
             if path.is_relative_to(directory/'review') and path.is_file(): public[review]='review'
         return public
 
+    def capture_report_html(self,jid):
+        """Offline surveyor report; inlines only regular image files inside this job directory."""
+        self._job(jid); directory=job_dir(self.root,jid).resolve()
+        report=read_json(directory/'dashboard-snapshot.json').get('capture_quality')
+        if not report: raise ValueError('Laporan kualitas rekaman belum tersedia')
+        thumbnails={}
+        for segment in report.get('segments',[]):
+            value=segment.get('thumbnail_path')
+            try: path=self._safe(value,'outputs') if value else None
+            except ValueError: continue
+            if path and path.resolve().is_relative_to(directory) and path.suffix.lower() in ('.jpg','.jpeg') and path.is_file():
+                thumbnails[value]=path.read_bytes()
+        return render_capture_report_html(report,jid,thumbnails)
+
     def artifact_file(self,jid,value):
         if value not in self._public(jid): raise ValueError('File bukan artefak publik job ini')
         base='end_product' if value.startswith('end_product/') else 'outputs'
@@ -295,6 +310,7 @@ class DashboardService:
                     stages=live.get('stages',[]),worker=live.get('worker',{}),previews=previews[:12],downloads=downloads,
                     delivery=state.get('delivery'),input_path=job.get('local_input_video'),
                     review=self.review_session(jid),
+                    capture_quality=live.get('capture_quality'),
                     elapsed_seconds=elapsed,elapsed_basis=elapsed_basis,
                     controller_active=bool(active),started_at=control.get('started_at') if active else None,
                     telemetry=dict(updated_at=live.get('updated_at'),stale=bool(active and (age is None or age>20)),error=live.get('error','')),
@@ -310,15 +326,20 @@ class DashboardService:
                 cmd=shlex.join([remote+'/.venv/bin/python','-c',code,remote,jid])
                 response=subprocess.run(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=5',transport['ssh_target'],cmd],capture_output=True,text=True,check=True,timeout=15)
                 live=json.loads(response.stdout)
-                for image in live.get('previews',[]):
-                    rel=Path(image['path']);expected=Path('outputs/jobs')/jid
-                    if rel.is_absolute() or '..' in rel.parts or not rel.is_relative_to(expected) or rel.suffix.lower() not in ('.png','.jpg','.jpeg'): continue
+                def pull(value):
+                    """Copy one remote job image below qa/live; None when the path is not this job's image."""
+                    rel=Path(value or '');expected=Path('outputs/jobs')/jid
+                    if not value or rel.is_absolute() or '..' in rel.parts or not rel.is_relative_to(expected) or rel.suffix.lower() not in ('.png','.jpg','.jpeg'): return None
                     # Preserve the remote path below qa/live, avoiding filename collisions.
                     dest=directory/'qa/live'/rel.relative_to(expected);dest.parent.mkdir(parents=True,exist_ok=True)
                     if not dest.exists():
                         subprocess.run(['rsync','-az',transport['ssh_target']+':'+remote+'/'+str(rel),str(dest)],check=True,capture_output=True,timeout=20)
-                    image['path']=str(dest.relative_to(self.root))
+                    return str(dest.relative_to(self.root))
+                live['previews']=[dict(image,path=path) for image in live.get('previews',[]) if (path:=pull(image.get('path')))]
+                for segment in (live.get('capture_quality') or {}).get('segments',[]):
+                    segment['thumbnail_path']=pull(segment.get('thumbnail_path'))
             live.pop('error',None);atomic_json(directory/'dashboard-snapshot.json',live)
+            if live.get('capture_quality'):atomic_json(directory/'qa/capture-quality.json',live['capture_quality'])
         except (OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
             live=read_json(directory/'dashboard-snapshot.json');live['error']='Progress server belum dapat diambil: '+str(exc)[:500]
             atomic_json(directory/'dashboard-snapshot.json',live)

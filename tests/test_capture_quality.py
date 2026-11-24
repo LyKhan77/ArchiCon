@@ -1,7 +1,8 @@
 """Capture quality report: descriptive proxies for the person who recorded the video."""
 import unittest
 
-from room_reconstruction.capture_quality import GUIDANCE, LIMITATIONS, build_capture_report, frame_reasons
+from room_reconstruction.capture_quality import (GUIDANCE, LIMITATIONS, build_capture_report, frame_reasons,
+                                                 render_capture_report_html)
 
 
 def frame(i, t, **flags):
@@ -91,6 +92,22 @@ class CaptureQualityTests(unittest.TestCase):
         frames[3]["thumbnail_path"] = None
         segment = build_capture_report(frames, (0.0, 5.0), ids)["segments"][0]
         self.assertIsNone(segment["thumbnail_path"])
+
+    def test_html_export_is_offline_and_escaped(self):
+        frames = series(0.0, 10.0)
+        missing = [row for row in frames if 2.0 <= row["timestamp_seconds"] <= 5.0]
+        for row in missing:
+            row["low_sharpness_relative"] = True
+        report = build_capture_report(frames, (0.0, 10.0), {row["frame_id"] for row in missing})
+        thumb = report["segments"][0]["thumbnail_path"]
+        page = render_capture_report_html(report, "a<b", {thumb: b"\xff\xd8jpeg"})
+        self.assertIn("data:image/jpeg;base64,", page)
+        self.assertNotIn("http://", page)
+        self.assertNotIn("https://", page)
+        self.assertIn("a&lt;b", page)
+        self.assertIn(LIMITATIONS[1], page)
+        self.assertIn("Perlu rekam ulang", page)
+        self.assertIn("0:02", page)
 
 
 if __name__ == "__main__":

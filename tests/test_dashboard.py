@@ -175,6 +175,54 @@ p.write_text(json.dumps({'execution_status':'completed','review_status':'pending
         self.job()
         self.assertIsNone(snapshot(self.root,'existing')['capture_quality'])
 
+    def saved_report(self,p,thumbnail):
+        segment={'start_seconds':1.0,'end_seconds':3.0,'duration_seconds':2.0,'status':'gap','frames':4,
+                 'reasons':{'blur':4,'dark':0,'bright':0,'fast':0},'primary_reason':'blur','severity':'sedang',
+                 'rerecord':True,'guidance':'g','thumbnail_path':thumbnail}
+        report={'schema_version':1,'status':'confirmed','range_seconds':[0.0,5.0],'frames_total':10,'frames_usable':6,
+                'usable_percent':60.0,'segments':[segment],'rerecord_count':1,'limitations':['a','b']}
+        atomic_json(p/'dashboard-snapshot.json',{'updated_at':'2026-01-01T00:00:00+00:00','stages':[],'capture_quality':report})
+
+    def test_capture_report_html_requires_report_and_rejects_outside_thumbnails(self):
+        p=self.job()
+        with self.assertRaises(ValueError):self.service.capture_report_html('existing')
+        self.saved_report(p,'configs/paths.server.yaml')
+        page=self.service.capture_report_html('existing')
+        self.assertNotIn('ssh_target',page);self.assertNotIn('project_root',page)
+        thumb=p/'qa/live/t.jpg';thumb.parent.mkdir(parents=True);thumb.write_bytes(b'jpg')
+        self.saved_report(p,str(thumb.relative_to(self.root)))
+        self.assertIn('data:image/jpeg;base64,',self.service.capture_report_html('existing'))
+        self.assertEqual(self.service.job_view('existing')['capture_quality']['rerecord_count'],1)
+
+    def test_refresh_rewrites_capture_thumbnails_and_writes_qa_json(self):
+        p=self.job();job=json.loads((p/'job.json').read_text())
+        job['transport']={'mode':'ssh','ssh_target':'user@host','server_root':'/remote'};atomic_json(p/'job.json',job)
+        good='outputs/jobs/existing/stages/S02_audit/r0/review/thumbnails/frame_000001.jpg'
+        live={'updated_at':'2026-01-01T00:00:00+00:00','stages':[],'previews':[],
+              'capture_quality':{'status':'risk','segments':[{'thumbnail_path':good},{'thumbnail_path':'../escape.jpg'},{'thumbnail_path':None}]}}
+        calls=[]
+        def run(args,**kwargs):
+            calls.append(args)
+            if args[0]=='ssh':return subprocess.CompletedProcess(args,0,json.dumps(live),'')
+            Path(args[-1]).write_bytes(b'jpg');return subprocess.CompletedProcess(args,0,'','')
+        import subprocess
+        with patch('room_reconstruction.dashboard_service.subprocess.run',side_effect=run):
+            self.service.refresh('existing')
+        segments=json.loads((p/'qa/capture-quality.json').read_text())['segments']
+        self.assertEqual(segments[0]['thumbnail_path'],'outputs/jobs/existing/qa/live/stages/S02_audit/r0/review/thumbnails/frame_000001.jpg')
+        self.assertIsNone(segments[1]['thumbnail_path']);self.assertIsNone(segments[2]['thumbnail_path'])
+        self.assertEqual(sum(a[0]=='rsync' for a in calls),1)
+
+    def test_http_capture_report_download(self):
+        p=self.job();self.saved_report(p,None)
+        server=make_server(self.service,port=0);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        self.addCleanup(server.server_close);self.addCleanup(server.shutdown)
+        c=http.client.HTTPConnection('127.0.0.1',server.server_port,timeout=5);c.request('GET','/api/jobs/existing/capture-report')
+        r=c.getresponse();body=r.read();c.close()
+        self.assertEqual(r.status,200);self.assertIn('text/html',r.getheader('Content-Type'))
+        self.assertEqual(r.getheader('Content-Disposition'),'attachment; filename="kualitas-rekaman-existing.html"')
+        self.assertIn(b'Laporan Kualitas Rekaman',body)
+
     def test_artifacts_allow_manifest_only_and_zip_preserves_bytes(self):
         p=self.job();delivery=self.root/'end_product/existing/v001';(delivery/'room_tour').mkdir(parents=True)
         (delivery/'room_tour/index.html').write_text('tour');(delivery/'private.txt').write_text('private')
