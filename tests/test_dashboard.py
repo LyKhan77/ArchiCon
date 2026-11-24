@@ -142,6 +142,39 @@ p.write_text(json.dumps({'execution_status':'completed','review_status':'pending
         self.assertNotIn('spec',json.dumps(result));self.assertLess(len(result['log']),25000)
         self.assertEqual(result['coverage']['processed'],7)
 
+    def audit_run(self, p, cameras=None):
+        stages={'S02_audit':[{'run_id':'r0','status':'passed'}]}
+        if cameras:stages['S03_camera']=[cameras]
+        atomic_json(p/'stages.json',stages)
+        frames=[{'frame_id':f'f{i}','timestamp_seconds':i*0.5,'low_sharpness_relative':i in (2,3),'mean_luma':140.0,
+                 'bright_fraction':0.0,'motion_score':0.01,'thumbnail_path':f'review/thumbnails/frame_{i:06d}.jpg'} for i in range(6)]
+        atomic_json(self.root/'outputs/r0/frame_manifest.json',{'frames':frames})
+        atomic_json(self.root/'outputs/r0/audit_report.json',{'duration_seconds':3.0,'scope':{}})
+        thumb=self.root/'outputs/r0/review/thumbnails/frame_000003.jpg';thumb.parent.mkdir(parents=True);thumb.write_bytes(b'jpg')
+
+    def test_snapshot_capture_quality_risk_mode_before_cameras(self):
+        self.audit_run(self.job())
+        report=snapshot(self.root,'existing')['capture_quality']
+        self.assertEqual(report['status'],'risk');self.assertEqual(report['range_seconds'],[0.0,3.0])
+        self.assertEqual(len(report['segments']),1)
+        self.assertEqual(report['segments'][0]['thumbnail_path'],'outputs/r0/review/thumbnails/frame_000003.jpg')
+        (self.root/'outputs/r0/review/thumbnails/frame_000003.jpg').unlink()
+        self.assertIsNone(snapshot(self.root,'existing')['capture_quality']['segments'][0]['thumbnail_path'])
+
+    def test_snapshot_capture_quality_confirmed_after_cameras(self):
+        self.audit_run(self.job(),{'run_id':'r1','status':'passed'})
+        atomic_json(self.root/'outputs/r1/report.json',{'selected_frame_count':6,'accepted_union_count':5,'missing_frame_ids':['f4']})
+        report=snapshot(self.root,'existing')['capture_quality']
+        self.assertEqual(report['status'],'confirmed');self.assertEqual(report['frames_usable'],5)
+
+    def test_snapshot_capture_quality_ignores_failed_camera_without_report(self):
+        self.audit_run(self.job(),{'run_id':'r1','status':'failed'})
+        self.assertEqual(snapshot(self.root,'existing')['capture_quality']['status'],'risk')
+
+    def test_snapshot_capture_quality_absent_before_audit(self):
+        self.job()
+        self.assertIsNone(snapshot(self.root,'existing')['capture_quality'])
+
     def test_artifacts_allow_manifest_only_and_zip_preserves_bytes(self):
         p=self.job();delivery=self.root/'end_product/existing/v001';(delivery/'room_tour').mkdir(parents=True)
         (delivery/'room_tour/index.html').write_text('tour');(delivery/'private.txt').write_text('private')
