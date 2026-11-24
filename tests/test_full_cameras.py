@@ -148,7 +148,8 @@ class FullCameraCliTests(unittest.TestCase):
         (seed / 'database.db').write_bytes(b'seed-database')
         (seed / 'status.json').write_text(json.dumps({'stage': 'camera_full', 'status': status}))
         audit_sha = manifest_sha or sha256_file(root / 'outputs/audit/frame_manifest.json')
-        (seed / 'manifest.json').write_text(json.dumps({'audit_run': 'audit', 'audit_manifest_sha256': audit_sha}))
+        (seed / 'manifest.json').write_text(json.dumps({'audit_run': 'audit', 'audit_manifest_sha256': audit_sha,
+                                                        'matching_policy': {'mode': 'sequential', 'overlap': 32}}))
         return seed
 
     def fake_seed_colmap(self, names=None, db_cameras=None, component_camera=None):
@@ -279,6 +280,20 @@ class FullCameraCliTests(unittest.TestCase):
             self.assertEqual(provenance['fixed_intrinsics']['component_id'], 'component_000')
             self.assertEqual(provenance['fixed_intrinsics']['params'], [800., 800., 540., 960., 0., 0., 0., 0.])
             self.assertEqual(provenance['reverified_pairs'], 42)
+            self.assertEqual(provenance['matching_policy'], {'mode': 'sequential', 'overlap': 32})
+
+    def test_seed_rejects_new_matching_flags(self):
+        cli = self.cli()
+        for extra in (['--loop-detection'], ['--vocab-tree-path', 'vocab.bin'], ['--matching', 'sequential']):
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                with patch.object(cli, 'ROOT', root), patch.object(cli, 'run_full') as run:
+                    result = cli.main(['--audit-run', 'audit', '--run-id', 'new_full',
+                                       '--seed-database-run', 'seed', *extra])
+                self.assertEqual(result, 2)
+                run.assert_not_called()
+                status = json.loads((root / 'outputs/new_full/status.json').read_text())
+                self.assertIn('seed', status['reason'])
 
     def test_seeded_run_skips_matching_and_freezes_intrinsics(self):
         self.check_cpu_models('exhaustive', seeded=True)
@@ -444,13 +459,16 @@ class FullCameraCliTests(unittest.TestCase):
                     patch.dict('sys.modules', {'pycolmap': fake}), \
                     patch.dict(os.environ), \
                     patch('room_reconstruction.poses.observation_residuals', return_value=[.1, .5]), \
-                    patch.object(cli, 'prepare_seed_database', return_value={'seed_database_run': 'seed'}) as seed:
+                    patch.object(cli, 'prepare_seed_database', return_value={
+                        'seed_database_run': 'seed', 'matching_policy': {'mode': 'sequential', 'overlap': 32}}) as seed:
                 report = cli.run_full(root, run, args)
             self.assertEqual(seed.called, seeded)
             self.assertEqual(report['camera_policy']['min_model_size'], 10 if seeded else 3)
             self.assertEqual(report['camera_policy']['intrinsics_refinement'], 'frozen' if seeded else 'refined')
             if seeded:
                 self.assertEqual(report['camera_policy']['seed']['seed_database_run'], 'seed')
+                self.assertEqual(report['matching_policy'], {'mode': 'seeded', 'seed_database_run': 'seed',
+                                                             'source': {'mode': 'sequential', 'overlap': 32}})
                 self.assertEqual(json.loads((run / 'manifest.json').read_text())['camera_policy']['min_model_size'], 10)
                 return
             self.assertEqual(matching_calls, [matching_mode])

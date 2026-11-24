@@ -46,7 +46,8 @@ def prepare_seed_database(p, root, run, args, frames, audit_manifest_sha256):
     database = run / 'database.db'
     shutil.copy2(source, database)
     provenance = {'seed_database_run': args.seed_database_run, 'seed_database_sha256': seed_sha,
-                  'copied_database_sha256': sha256_file(database), 'fixed_intrinsics': None, 'reverified_pairs': None}
+                  'copied_database_sha256': sha256_file(database), 'fixed_intrinsics': None, 'reverified_pairs': None,
+                  'matching_policy': manifest.get('matching_policy')}
     db = p.Database.open(database)
     try:
         names = {image.name for image in db.read_all_images()}
@@ -149,6 +150,9 @@ def run_full(root, run, args):
         progress(run, f'Seed database copied read-only from {args.seed_database_run}')
         common['camera_policy']['seed'] = prepare_seed_database(
             p, root, run, args, frames, common['audit_manifest_sha256'])
+        # Features and matches come from the seed; record its matching, not this CLI's unused options.
+        common['matching_policy'] = {'mode': 'seeded', 'seed_database_run': args.seed_database_run,
+                                     'source': common['camera_policy']['seed']['matching_policy']}
     write_json(run / 'manifest.json', dict(common, stage='camera_full', source=git_snapshot(root),
         arguments=vars(args), selected_frames=frames,
         observed_timestamp_range_seconds=[frames[0]['timestamp_seconds'], frames[-1]['timestamp_seconds']]))
@@ -313,6 +317,8 @@ def main(argv=None):
             raise ValueError('Threads, max-image-size, max-features and overlap must be positive')
         if args.min_model_size < 1:
             raise ValueError('min-model-size must be at least 1')
+        if args.seed_database_run and (args.loop_detection or args.vocab_tree_path or args.matching != 'exhaustive'):
+            raise ValueError('A seeded attempt reuses the seed matches; new matching options are refused')
         if args.fixed_intrinsics_from and not args.seed_database_run:
             raise ValueError('fixed-intrinsics-from requires --seed-database-run')
         if args.fixed_intrinsics_from and not re.fullmatch(r'component_\d{3}', args.fixed_intrinsics_from):

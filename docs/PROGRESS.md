@@ -7,6 +7,7 @@ This attempt reuses the features and matches from the v1 S03 database (`lantai3-
 - Attempt: `lantai3-videopanjang_E1_camera_A002`.
 - The failed attempt `A001` is kept. It failed because PyCOLMAP 4.2.1 opens databases with `Database.open`.
 - The seed database SHA-256 is unchanged (`32d22fd8…`).
+- Correction: the `matching_policy` of attempt `A002` says `exhaustive`. That label comes from the CLI default. The features and matches actually come from the seed (sequential, overlap 32). Later seeded attempts record `mode: seeded` together with the seed's policy, and they refuse new matching options.
 
 | Diagnostic | v1 baseline | E1 |
 |---|---:|---:|
