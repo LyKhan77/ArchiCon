@@ -44,13 +44,17 @@ def continuity_metrics(frames, components, cameras):
 
 
 def splits_closed(baseline, candidate, pairs):
-    """A baseline split closes when one accepted candidate component holds frames of both sides."""
+    """A split closes when one accepted candidate component holds frames exclusive to each side.
+
+    Baseline models may share boundary frames, so a shared frame alone never proves a merge.
+    """
     members = {row['component_id']: set(row['frame_ids']) for row in baseline}
     result = []
     for a, b in pairs:
         joined = None
         if a in members and b in members:
+            only_a, only_b = members[a] - members[b], members[b] - members[a]
             joined = next((row['component_id'] for row in candidate if row['accepted']
-                           and members[a] & set(row['frame_ids']) and members[b] & set(row['frame_ids'])), None)
+                           and only_a & set(row['frame_ids']) and only_b & set(row['frame_ids'])), None)
         result.append({'pair': [a, b], 'closed': joined is not None, 'component_id': joined})
     return result

@@ -73,6 +73,14 @@ class ContinuityMetricsTests(unittest.TestCase):
                          [{'pair': ['A', 'B'], 'closed': True, 'component_id': 'component_001'},
                           {'pair': ['A', 'Z'], 'closed': False, 'component_id': None}])
 
+    def test_shared_boundary_frame_does_not_close_split(self):
+        baseline = [{'component_id': 'A', 'accepted': True, 'frame_ids': ['f1', 'f2', 'f3']},
+                    {'component_id': 'B', 'accepted': True, 'frame_ids': ['f3', 'f4']}]
+        candidate = [{'component_id': 'component_000', 'accepted': True, 'frame_ids': ['f1', 'f2', 'f3']}]
+        self.assertFalse(splits_closed(baseline, candidate, [('A', 'B')])[0]['closed'])
+        candidate[0]['frame_ids'].append('f4')
+        self.assertTrue(splits_closed(baseline, candidate, [('A', 'B')])[0]['closed'])
+
 
 if __name__ == '__main__':
     unittest.main()
