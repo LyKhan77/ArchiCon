@@ -334,7 +334,8 @@ def main(argv=None):
             raise ValueError('min-model-size must be at least 1')
         if args.seed_features_only and not args.seed_database_run:
             raise ValueError('seed-features-only requires --seed-database-run')
-        if args.seed_database_run and not args.seed_features_only and (args.loop_detection or args.vocab_tree_path or args.matching != 'exhaustive'):
+        if args.seed_database_run and not args.seed_features_only and (args.loop_detection or args.vocab_tree_path
+                                                                   or args.quadratic_overlap or args.matching != 'exhaustive'):
             raise ValueError('A seeded attempt reuses the seed matches; new matching options are refused')
         if args.fixed_intrinsics_from and not args.seed_database_run:
             raise ValueError('fixed-intrinsics-from requires --seed-database-run')

@@ -318,7 +318,8 @@ class FullCameraCliTests(unittest.TestCase):
 
     def test_seed_rejects_new_matching_flags(self):
         cli = self.cli()
-        for extra in (['--loop-detection'], ['--vocab-tree-path', 'vocab.bin'], ['--matching', 'sequential']):
+        for extra in (['--loop-detection'], ['--vocab-tree-path', 'vocab.bin'], ['--matching', 'sequential'],
+                      ['--quadratic-overlap']):
             with self.subTest(extra=extra), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp).resolve()
                 with patch.object(cli, 'ROOT', root), patch.object(cli, 'run_full') as run:
