@@ -114,6 +114,14 @@ class CaptureQualityTests(unittest.TestCase):
         report = build_capture_report(frames, (0.0, 5.0), {frames[0]["frame_id"]})
         self.assertIn("0:00–0:01", render_capture_report_html(report, "job", {}))
 
+    def test_html_export_escapes_untrusted_status_and_counts(self):
+        frames = series(0.0, 5.0)
+        report = build_capture_report(frames, (0.0, 5.0), {frames[2]["frame_id"]})
+        report["segments"][0]["status"] = 'gap"><script>alert(1)</script>'
+        report["segments"][0]["frames"] = "1<script>"
+        report["frames_total"] = "<script>"
+        self.assertNotIn("<script>", render_capture_report_html(report, "job", {}))
+
 
 if __name__ == "__main__":
     unittest.main()

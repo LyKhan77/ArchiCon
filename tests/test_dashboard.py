@@ -204,14 +204,61 @@ p.write_text(json.dumps({'execution_status':'completed','review_status':'pending
         def run(args,**kwargs):
             calls.append(args)
             if args[0]=='ssh':return subprocess.CompletedProcess(args,0,json.dumps(live),'')
-            Path(args[-1]).write_bytes(b'jpg');return subprocess.CompletedProcess(args,0,'','')
+            listing=next(a for a in args if a.startswith('--files-from='))[len('--files-from='):]
+            for rel in Path(listing).read_text().split():
+                dest=Path(args[-1])/rel;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(b'jpg')
+            return subprocess.CompletedProcess(args,0,'','')
         import subprocess
         with patch('room_reconstruction.dashboard_service.subprocess.run',side_effect=run):
             self.service.refresh('existing')
         segments=json.loads((p/'qa/capture-quality.json').read_text())['segments']
-        self.assertEqual(segments[0]['thumbnail_path'],'outputs/jobs/existing/qa/live/stages/S02_audit/r0/review/thumbnails/frame_000001.jpg')
+        self.assertEqual(segments[0]['thumbnail_path'],'outputs/jobs/existing/qa/capture/stages/S02_audit/r0/review/thumbnails/frame_000001.jpg')
         self.assertIsNone(segments[1]['thumbnail_path']);self.assertIsNone(segments[2]['thumbnail_path'])
         self.assertEqual(sum(a[0]=='rsync' for a in calls),1)
+
+    def test_refresh_survives_thumbnail_fetch_failure_with_one_rsync(self):
+        import subprocess
+        p=self.job();job=json.loads((p/'job.json').read_text())
+        job['transport']={'mode':'ssh','ssh_target':'user@host','server_root':'/remote'};atomic_json(p/'job.json',job)
+        thumbs=[f'outputs/jobs/existing/stages/S02_audit/r0/review/thumbnails/frame_{i:06d}.jpg' for i in range(5)]
+        live={'updated_at':'2026-01-01T00:00:00+00:00','stages':[{'stage':'S03_camera','status':'running'}],'previews':[],
+              'capture_quality':{'status':'risk','segments':[{'thumbnail_path':t} for t in thumbs]}}
+        calls=[]
+        def run(args,**kwargs):
+            calls.append(args)
+            if args[0]=='ssh':return subprocess.CompletedProcess(args,0,json.dumps(live),'')
+            raise subprocess.CalledProcessError(23,args)
+        with patch('room_reconstruction.dashboard_service.subprocess.run',side_effect=run):
+            self.service.refresh('existing')
+        view=self.service.job_view('existing')
+        self.assertEqual(view['stages'][0]['stage'],'S03_camera');self.assertFalse(view['telemetry']['error'])
+        self.assertTrue(all(s['thumbnail_path'] is None for s in view['capture_quality']['segments']))
+        self.assertEqual(sum(a[0]=='rsync' for a in calls),1)
+
+    def test_capture_thumbnails_do_not_displace_previews_or_review_evidence(self):
+        p,_=self.review_job();delivery=self.root/'end_product/existing/v001'
+        for name in ('denah/plan.svg','room_tour/index.html'):
+            (delivery/name).parent.mkdir(parents=True,exist_ok=True);(delivery/name).write_text('x')
+        atomic_json(delivery/'manifest.json',{'artifacts':[{'file':'denah/plan.svg'},{'file':'room_tour/index.html'}]})
+        state=json.loads((p/'job-status.json').read_text());state['delivery']='end_product/existing/v001';atomic_json(p/'job-status.json',state)
+        thumbs=[]
+        for i in range(20):
+            t=p/f'qa/capture/stages/S02_audit/r0/review/thumbnails/frame_{i:06d}.jpg';t.parent.mkdir(parents=True,exist_ok=True);t.write_bytes(b'jpg')
+            thumbs.append(str(t.relative_to(self.root)))
+        view=self.service.job_view('existing')
+        self.assertIn('end_product/existing/v001/denah/plan.svg',view['review']['evidence'])
+        self.assertIn('end_product/existing/v001/room_tour/index.html',view['review']['evidence'])
+        self.assertFalse([e for e in view['review']['evidence'] if '/qa/capture/' in e])
+        self.assertFalse([x for x in view['previews'] if '/qa/capture/' in x['path']])
+        self.assertFalse([x for x in view['downloads'] if '/qa/capture/' in x['path']])
+        self.assertEqual(self.service.artifact_file('existing',thumbs[0]).read_bytes(),b'jpg')
+
+    def test_local_job_capture_thumbnails_are_served(self):
+        p=self.job();thumb=p/'stages/S02_audit/r0/review/thumbnails/frame_000001.jpg';thumb.parent.mkdir(parents=True);thumb.write_bytes(b'jpg')
+        self.saved_report(p,str(thumb.relative_to(self.root)))
+        self.assertEqual(self.service.artifact_file('existing',str(thumb.relative_to(self.root))).read_bytes(),b'jpg')
+        self.saved_report(p,'configs/paths.server.yaml')
+        with self.assertRaises(ValueError):self.service.artifact_file('existing','configs/paths.server.yaml')
 
     def test_http_capture_report_download(self):
         p=self.job();self.saved_report(p,None)

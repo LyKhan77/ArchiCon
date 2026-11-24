@@ -173,8 +173,16 @@ class DashboardService:
             if (base/'manifest.json').is_file(): public[str((base/'manifest.json').relative_to(self.root))]='product'
         for path in (directory/'qa').rglob('*'):
             if path.suffix.lower() in ('.png','.jpg','.jpeg') and path.is_file():
-                value=str(path.relative_to(self.root)); self._safe(value,'outputs'); public[value]='preview'
-        for entry in read_json(directory/'dashboard-snapshot.json').get('previews',[]):
+                value=str(path.relative_to(self.root)); self._safe(value,'outputs')
+                # Capture thumbnails are served but never listed as previews, downloads or review evidence.
+                public[value]='capture' if path.is_relative_to(directory/'qa/capture') else 'preview'
+        saved=read_json(directory/'dashboard-snapshot.json')
+        for segment in (saved.get('capture_quality') or {}).get('segments',[]):
+            try:
+                value=segment.get('thumbnail_path'); path=self._safe(value,'outputs') if value else None
+                if path and path.is_relative_to(directory) and path.suffix.lower() in ('.png','.jpg','.jpeg') and path.is_file(): public.setdefault(value,'capture')
+            except (AttributeError,TypeError,ValueError): continue
+        for entry in saved.get('previews',[]):
             try:
                 value=entry['path']; path=self._safe(value,'outputs')
                 # Only this job's nested attempts or its downloaded qa/live evidence.
@@ -185,6 +193,25 @@ class DashboardService:
             path=self._safe(review,'outputs')
             if path.is_relative_to(directory/'review') and path.is_file(): public[review]='review'
         return public
+
+    def _pull_capture_thumbnails(self,jid,transport,segments):
+        """Fetch segment thumbnails in one rsync into qa/capture; a failed fetch leaves None, never fails refresh."""
+        directory=job_dir(self.root,jid);expected=Path('outputs/jobs')/jid;base=directory/'qa/capture';wanted=[]
+        for segment in segments:
+            rel=Path(segment.get('thumbnail_path') or '');segment['thumbnail_path']=None
+            if rel==Path('') or rel.is_absolute() or '..' in rel.parts or not rel.is_relative_to(expected) or rel.suffix.lower() not in ('.png','.jpg','.jpeg'): continue
+            wanted.append((segment,rel.relative_to(expected)))
+        missing=sorted({str(r) for _,r in wanted if not (base/r).is_file()})
+        if missing:
+            base.mkdir(parents=True,exist_ok=True)
+            with tempfile.NamedTemporaryFile('w',suffix='.txt',dir=directory) as listing:
+                listing.write('\n'.join(missing)+'\n');listing.flush()
+                try:
+                    subprocess.run(['rsync','-az','--files-from='+listing.name,transport['ssh_target']+':'+transport['server_root']+'/'+str(expected)+'/',str(base)+'/'],
+                                   check=True,capture_output=True,timeout=60)
+                except (OSError,subprocess.SubprocessError): pass
+        for segment,r in wanted:
+            if (base/r).is_file() and not (base/r).is_symlink(): segment['thumbnail_path']=str((base/r).relative_to(self.root))
 
     def capture_report_html(self,jid):
         """Offline surveyor report; inlines only regular image files inside this job directory."""
@@ -240,7 +267,7 @@ class DashboardService:
             if suffix=='.html':return 3
             return 9
         evidence=[name for name,kind in sorted(public.items(),key=evidence_rank)
-                  if kind=='preview' or Path(name).suffix.lower() in ('.png','.jpg','.jpeg','.svg','.html')]
+                  if kind!='capture' and (kind=='preview' or Path(name).suffix.lower() in ('.png','.jpg','.jpeg','.svg','.html'))]
         result.update(available=True,coverage=packet.get('coverage') or result['coverage'],
                       component_count=len(packet.get('component_ids',[])),evidence=evidence[:16])
         return result
@@ -288,7 +315,7 @@ class DashboardService:
         status=state.get('execution_status','unknown')
         if active and status not in ('completed','waiting_resources'): status='running'
         public=self._public(jid)
-        downloads=[dict(path=p,name=Path(p).name,kind=k) for p,k in public.items() if k!='preview']
+        downloads=[dict(path=p,name=Path(p).name,kind=k) for p,k in public.items() if k not in ('preview','capture')]
         previews=[dict(path=p,label=Path(p).stem.replace('_',' ')) for p,k in public.items() if k=='preview']
         try:
             age=max(0,time.time()-datetime.fromisoformat(live['updated_at']).timestamp())
@@ -336,8 +363,7 @@ class DashboardService:
                         subprocess.run(['rsync','-az',transport['ssh_target']+':'+remote+'/'+str(rel),str(dest)],check=True,capture_output=True,timeout=20)
                     return str(dest.relative_to(self.root))
                 live['previews']=[dict(image,path=path) for image in live.get('previews',[]) if (path:=pull(image.get('path')))]
-                for segment in (live.get('capture_quality') or {}).get('segments',[]):
-                    segment['thumbnail_path']=pull(segment.get('thumbnail_path'))
+                self._pull_capture_thumbnails(jid,transport,(live.get('capture_quality') or {}).get('segments',[]))
             live.pop('error',None);atomic_json(directory/'dashboard-snapshot.json',live)
             if live.get('capture_quality'):atomic_json(directory/'qa/capture-quality.json',live['capture_quality'])
         except (OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:

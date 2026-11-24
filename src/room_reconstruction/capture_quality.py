@@ -110,6 +110,18 @@ def _range(start: float, end: float) -> str:
     return f"{_clock(math.floor(start))}–{_clock(math.ceil(end))}"
 
 
+def _status(segment: dict) -> str:
+    """Whitelisted CSS class; the report may come from a remote snapshot."""
+    return "gap" if segment.get("status") == "gap" else "risk"
+
+
+def _int(value) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _timeline(report: dict) -> str:
     start, end = report["range_seconds"]
     span = max(end - start, 1e-9)
@@ -117,8 +129,9 @@ def _timeline(report: dict) -> str:
     for segment in report["segments"]:
         left = 100 * (segment["start_seconds"] - start) / span
         width = max(0.4, 100 * segment["duration_seconds"] / span)
-        label = "Berisiko" if segment["status"] == "risk" else "Gap"
-        bars.append(f'<span class="seg {segment["status"]}" style="left:{left:.2f}%;width:{width:.2f}%" '
+        status = _status(segment)
+        label = "Berisiko" if status == "risk" else "Gap"
+        bars.append(f'<span class="seg {status}" style="left:{left:.2f}%;width:{width:.2f}%" '
                     f'title="{label} {_range(segment["start_seconds"], segment["end_seconds"])}"></span>')
     return (f'<div class="timeline" role="img" aria-label="Timeline {_clock(start)}–{_clock(end)}">{"".join(bars)}</div>'
             f'<div class="axis"><span>{_clock(start)}</span><span>{_clock(end)}</span></div>'
@@ -136,11 +149,11 @@ def render_capture_report_html(report: dict, job_id: str, thumbnails: dict[str, 
         figure = (f'<img alt="Frame {escape(_clock(segment["start_seconds"]))}" '
                   f'src="data:image/jpeg;base64,{base64.b64encode(image).decode()}">' if image else "")
         tag = '<span class="tag">Rekam ulang</span>' if segment["rerecord"] else ""
-        return (f'<article class="item {segment["status"]}">{figure}<div><h3>'
+        return (f'<article class="item {_status(segment)}">{figure}<div><h3>'
                 f'{_range(segment["start_seconds"], segment["end_seconds"])} · '
                 f'{escape(LABELS[segment["primary_reason"]])} {tag}</h3>'
                 f'<p class="meta">{escape(SEVERITY_LABELS[segment["severity"]])} · '
-                f'{segment["duration_seconds"]:.1f} dtk · {segment["frames"]} frame</p>'
+                f'{segment["duration_seconds"]:.1f} dtk · {_int(segment["frames"])} frame</p>'
                 f'<p>{escape(segment["guidance"])}</p></div></article>')
 
     rerecord = sorted((s for s in report["segments"] if s["rerecord"]), key=lambda s: s["start_seconds"])
@@ -174,6 +187,6 @@ def render_capture_report_html(report: dict, job_id: str, thumbnails: dict[str, 
             f"<h1>Laporan Kualitas Rekaman — {escape(job_id)}</h1>"
             f'<p><span class="status">{escape(STATUS_LABELS[report["status"]])}</span>'
             f'<span class="score">{report["usable_percent"]:.1f}% frame terpakai</span> '
-            f'<span class="muted">({report["frames_usable"]} dari {report["frames_total"]})</span></p>'
+            f'<span class="muted">({_int(report["frames_usable"])} dari {_int(report["frames_total"])})</span></p>'
             f"{_timeline(report)}<h2>Perlu rekam ulang</h2>{table}"
             f"<h2>Semua segmen bermasalah</h2>{items}<h2>Batasan</h2><ul>{limits}</ul></main></body></html>")

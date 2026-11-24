@@ -85,7 +85,7 @@ const reasonLabels={blur:'Blur',dark:'Terlalu gelap',bright:'Terlalu terang',fas
 const severityLabels={berat:'Berat',sedang:'Sedang',ringan:'Ringan'};
 function renderCaptureQuality(){
   const job=state.job;const report=job?.capture_quality;const box=$('capture-quality');
-  box.hidden=!report;if(!report)return;
+  box.hidden=!report;if(!report){$('quality-video').pause();return;}
   const key=job.job_id+JSON.stringify(report);if(box.dataset.key===key)return;box.dataset.key=key;
   const confirmed=report.status==='confirmed';
   $('quality-status').textContent=confirmed?'Terkonfirmasi setelah estimasi kamera':'Berisiko · belum dikonfirmasi';
