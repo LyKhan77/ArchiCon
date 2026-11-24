@@ -32,6 +32,7 @@ src/room_reconstruction/ingestion.py
 src/room_reconstruction/legacy.py
 src/room_reconstruction/camera_geometry.py
 src/room_reconstruction/capture_quality.py
+src/room_reconstruction/camera_metrics.py
 src/room_reconstruction/poses.py
 src/room_reconstruction/localization.py
 src/room_reconstruction/depth_da3.py
@@ -71,6 +72,7 @@ tests/test_fusion_ablation.py
 tests/test_mesh_audit.py
 tests/test_mesh_audit_cli.py
 scripts/reconstruct_full_cameras.py
+scripts/camera_continuity_metrics.py
 scripts/run_full_depth.py
 scripts/build_full_surface.py
 scripts/render_full_surface.py
