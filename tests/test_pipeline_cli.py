@@ -38,6 +38,31 @@ class PipelineCLITests(unittest.TestCase):
             self.assertEqual(job['machine_config'],'outputs/jobs/fresh_job/config/machine.yaml')
             with self.assertRaises(FileExistsError):register_job(root,video,'fresh_job',config,profile,ssh_target='user@server')
 
+    def _repackage_job(self, root, **status):
+        directory = root / 'outputs/jobs/job'; directory.mkdir(parents=True)
+        job = dict(job_id='job', layout_version=2, delivery_root='end_product')
+        atomic_json(directory / 'job.json', job)
+        atomic_json(directory / 'review-bundle.json', {'job_id': 'job', 'components': [{'id': 'main'}]})
+        atomic_json(directory / 'job-status.json', dict(dict(execution_status='completed', review_status='pending'), **status))
+        return job
+
+    def test_repackage_rebuilds_delivery_from_stored_bundle(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve(); job = self._repackage_job(root)
+            with patch('room_reconstruction.pipeline_cli.complete_job', return_value=0) as complete:
+                self.assertEqual(main(root, ['repackage', '--job-id', 'job']), 0)
+            complete.assert_called_once()
+            self.assertEqual(complete.call_args.args[1], job)
+            self.assertEqual(complete.call_args.args[2], {'job_id': 'job', 'components': [{'id': 'main'}]})
+
+    def test_repackage_refuses_incomplete_or_decided_job(self):
+        for status in ({'execution_status': 'running'}, {'review_status': 'passed'},
+                       {'refinement_pending': {'review_file': 'x'}}):
+            with self.subTest(status=status), TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve(); self._repackage_job(root, **status)
+                with patch('room_reconstruction.pipeline_cli.complete_job', side_effect=AssertionError('repackaged')):
+                    self.assertNotEqual(main(root, ['repackage', '--job-id', 'job']), 0)
+
     def test_unsafe_identity_rejected_before_outputs(self):
         with TemporaryDirectory() as temporary:
             root=Path(temporary)

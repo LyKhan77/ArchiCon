@@ -332,7 +332,7 @@ def main(root,argv=None):
     run.add_argument('--machine-config',default='configs/paths.server.yaml');run.add_argument('--pipeline-config',default='configs/pipeline.yaml')
     run.add_argument('--ssh-target');run.add_argument('--local-worker',action='store_true');run.add_argument('--reuse-config');run.add_argument('--detach',action='store_true')
     run.add_argument('--profile',choices=['room-tour'],default='room-tour');run.add_argument('--review-agent',choices=['manual'],default='manual')
-    for name in ('plan','status','resume','prepare-review','apply-review'):
+    for name in ('plan','status','resume','prepare-review','apply-review','repackage'):
         command=sub.add_parser(name);command.add_argument('--job-id',required=True)
         if name=='apply-review':command.add_argument('--review-file',required=True)
     args=parser.parse_args(argv)
@@ -361,6 +361,12 @@ def main(root,argv=None):
                 print(str(prepared));return 0
             state_path=directory/'job-status.json'
             current=json.loads(state_path.read_text()) if state_path.exists() else {}
+            if args.action=='repackage':
+                # New immutable delivery from the stored bundle with the current viewer; earlier versions stay.
+                if (current.get('execution_status')!='completed' or current.get('review_status')!='pending'
+                        or current.get('refinement_pending')):
+                    raise ValueError('Repackage requires a completed job whose review is still pending')
+                return complete_job(root,job,json.loads((directory/'review-bundle.json').read_text()))
             if args.action=='resume' and current.get('refinement_pending'):
                 pending=current['refinement_pending']
                 return apply_manual_review(root,job,workspace_path(root,pending['review_file']),review_input=pending['review_input'])
