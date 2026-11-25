@@ -1,5 +1,19 @@
 # Progres eksekusi — 26 Oktober 2026
 
+## v3: depth and tour from E1 cameras on `lantai3-videopanjang` — 25 November 2026
+
+Job `lantai3-videopanjang-v3` reuses the v1 audit (`…S02_audit_693463aa_A004`) and the E1 cameras (`lantai3-videopanjang_E1_camera_A002`) via `--reuse-config`. DA3 depth ran on the authorized GPU only.
+
+| Diagnostic | v2 | v3 (E1) |
+|---|---:|---:|
+| Components in tour | 20 | 10 |
+| Processed frames | 525 / 654 | 460 / 654 |
+| Failed components | 1 | 0 |
+| S06G status | `aligned_partial` (2 aligned) | `no_alignment` (root `main` only) |
+
+- E1 components do not share the 6 frames that S06G needs per edge, so every component except `main` stays a separate fallback world.
+- The delivery is `end_product/lantai3-videopanjang-v3/v001`. Review is pending and quality is unassessed.
+
 ## E2: loop detection on `lantai3-videopanjang` — 24 November 2026
 
 This attempt uses only the features from the v1 database. The matches are cleared and rebuilt with sequential matching (overlap 32), quadratic overlap and loop detection on 4 CPU threads, using the PyCOLMAP default FAISS vocabulary tree. That tree is cached at `models/colmap/vocab_tree_faiss_flickr100K_words256K.bin` (SHA-256 `96ca8ec8…`). Intrinsics are frozen from `component_000` and `min_model_size=10`.

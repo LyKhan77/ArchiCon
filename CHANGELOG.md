@@ -4,6 +4,10 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 
 ## [Unreleased]
 
+### Long-sequence job v3 — 2026-11-25
+
+- `lantai3-videopanjang-v3` runs depth, TSDF and the tour from the E1 cameras. It has 10 components and no failures, but S06G finds no validated alignment, so the components stay separate. Review is pending.
+
 ### Camera continuity experiment E2 — 2026-11-24
 
 - `--seed-features-only` (requires `--seed-database-run`) keeps only the seed features. It clears the copied matches and two-view geometries, and runs the CLI matching with the frozen-intrinsics prior. `--quadratic-overlap` replaces the hard-coded `False`.
