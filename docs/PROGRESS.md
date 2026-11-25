@@ -4,6 +4,29 @@
 
 Atas persetujuan pengguna, folder job, produk `end_product` dan run eksperimen lepas berikut dihapus dari lokal dan server: 16 job lama Oktober (lantai2_part4, lantai3_adaptive, aligned, dense, global, part1, part2_1023, longseq_baseline, stationary-test, workshop_1028), `lantai3-videopanjang-v2`, E1 `A001`, E2 `A001`, serta run `*_l3p2_*`, `bench_*` dan `*_glass*`. Yang disimpan: `lantai3-videopanjang`, `lantai3-videopanjang-v3`, `workshop-lantai3-pt1`, E1 `A002`, `outputs/archive`, `end_product/part1`, `part2` dan cache layout. Bagian riwayat di bawah tetap menjadi catatan, tetapi file bukti run yang dihapus tidak tersedia lagi.
 
+## E1/E2 cameras on `lantai2-pt1` — 25 November 2026
+
+The baseline S03 for `lantai2-pt1` (sequential matching, overlap 32, no loop detection) has two accepted worlds that split at 55–56 s.
+
+- At 53–56 s the camera turns in a room corner close to the wall, with little texture (181–346 keypoints against 1,100–1,700 normally) and little parallax.
+- Frame 55.97 s does not register.
+- 55.10 s has no inliers with the following world.
+- The 0–6 s frames are sharp but nearly stationary. The 149–151 s frames are blurred and dark.
+
+Both attempts are seeded from the baseline database on 4 CPU threads, with intrinsics frozen from `component_000` and `min_model_size=10`. E2 also uses quadratic overlap and loop detection.
+
+| Run | Accepted worlds, in seconds | Frames registered |
+|---|---|---:|
+| Baseline | 56.5–148.1, 6.9–55.1, 61.2–61.9 | 362 / 381 |
+| E1 `lantai2-pt1_E1_camera_A001` | 56.5–148.8, 6.9–55.1 | 363 / 381 |
+| E2 `lantai2-pt1_E2_camera_A001` | 6.9–126.6, 119.4–148.1, 131.5–143.0, 0.0–6.1 | 375 / 381 |
+
+- E1 does not close the 55–56 s split.
+- E2 joins 6.9–55.1 with 56.5–126.6 through a loop link, not across 55–56 s.
+  - The strongest links are 0:15–0:25 ↔ 1:50 (up to 72 shared 3D points per image pair, 239 shared points in total).
+  - E2 also splits the 126–148 s end into two worlds.
+- **Not yet validated.** The loop pairs need a manual check before E2 is used for depth or a tour.
+
 ## v3: depth and tour from E1 cameras on `lantai3-videopanjang` — 25 November 2026
 
 Job `lantai3-videopanjang-v3` reuses the v1 audit (`…S02_audit_693463aa_A004`) and the E1 cameras (`lantai3-videopanjang_E1_camera_A002`) via `--reuse-config`. DA3 depth ran on the authorized GPU only.
