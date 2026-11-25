@@ -40,7 +40,7 @@ class PipelineCLITests(unittest.TestCase):
 
     def _repackage_job(self, root, **status):
         directory = root / 'outputs/jobs/job'; directory.mkdir(parents=True)
-        job = dict(job_id='job', layout_version=2, delivery_root='end_product')
+        job = dict(job_id='job', layout_version=2, delivery_root='end_product', input_sha256='a' * 64)
         atomic_json(directory / 'job.json', job)
         atomic_json(directory / 'review-bundle.json', {'job_id': 'job', 'components': [{'id': 'main'}]})
         atomic_json(directory / 'job-status.json', dict(dict(execution_status='completed', review_status='pending'), **status))
@@ -49,19 +49,28 @@ class PipelineCLITests(unittest.TestCase):
     def test_repackage_rebuilds_delivery_from_stored_bundle(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary).resolve(); job = self._repackage_job(root)
-            with patch('room_reconstruction.pipeline_cli.complete_job', return_value=0) as complete:
+            with patch('room_reconstruction.pipeline_delivery.verify_bundle') as verify, \
+                    patch('room_reconstruction.pipeline_cli.complete_job', return_value=0) as complete:
                 self.assertEqual(main(root, ['repackage', '--job-id', 'job']), 0)
+            verify.assert_called_once()
             complete.assert_called_once()
             self.assertEqual(complete.call_args.args[1], job)
             self.assertEqual(complete.call_args.args[2], {'job_id': 'job', 'components': [{'id': 'main'}]})
 
     def test_repackage_refuses_incomplete_or_decided_job(self):
         for status in ({'execution_status': 'running'}, {'review_status': 'passed'},
-                       {'refinement_pending': {'review_file': 'x'}}):
+                       {'refinement_pending': {'review_file': 'x'}}, {'review_round': 1}):
             with self.subTest(status=status), TemporaryDirectory() as temporary:
                 root = Path(temporary).resolve(); self._repackage_job(root, **status)
                 with patch('room_reconstruction.pipeline_cli.complete_job', side_effect=AssertionError('repackaged')):
                     self.assertNotEqual(main(root, ['repackage', '--job-id', 'job']), 0)
+
+    def test_repackage_refuses_changed_bundle_artifacts(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve(); self._repackage_job(root)
+            with patch('room_reconstruction.pipeline_delivery.verify_bundle', side_effect=ValueError('Bundle artifact checksum differs')), \
+                    patch('room_reconstruction.pipeline_cli.complete_job', side_effect=AssertionError('repackaged')):
+                self.assertNotEqual(main(root, ['repackage', '--job-id', 'job']), 0)
 
     def test_unsafe_identity_rejected_before_outputs(self):
         with TemporaryDirectory() as temporary:

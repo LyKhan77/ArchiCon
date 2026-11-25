@@ -363,10 +363,14 @@ def main(root,argv=None):
             current=json.loads(state_path.read_text()) if state_path.exists() else {}
             if args.action=='repackage':
                 # New immutable delivery from the stored bundle with the current viewer; earlier versions stay.
+                # A refinement round owns its candidates and round budget; repackaging would reset both.
                 if (current.get('execution_status')!='completed' or current.get('review_status')!='pending'
-                        or current.get('refinement_pending')):
-                    raise ValueError('Repackage requires a completed job whose review is still pending')
-                return complete_job(root,job,json.loads((directory/'review-bundle.json').read_text()))
+                        or current.get('refinement_pending') or current.get('review_round')):
+                    raise ValueError('Repackage requires a completed job whose round-0 review is still pending')
+                from .pipeline_delivery import verify_bundle
+                bundle=json.loads((directory/'review-bundle.json').read_text())
+                verify_bundle(root,bundle,input_sha256=job['input_sha256'])
+                return complete_job(root,job,bundle)
             if args.action=='resume' and current.get('refinement_pending'):
                 pending=current['refinement_pending']
                 return apply_manual_review(root,job,workspace_path(root,pending['review_file']),review_input=pending['review_input'])

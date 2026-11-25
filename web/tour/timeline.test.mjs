@@ -24,6 +24,12 @@ test('overlapping components never repeat a segment', () => {
   assert.deepEqual(timeline.gaps, []);
 });
 
+test('a segment inside a longer one never creates a phantom gap', () => {
+  const timeline = buildTimeline([component('a', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]),
+    component('b', [5, 6, 7]), component('c', [9, 10]), component('d', [25, 26])]);
+  assert.deepEqual(timeline.gaps, [{ start: 20, end: 25, kind: 'unconnected', after: 2, before: 3 }]);
+});
+
 test('ignores components with fewer than 2 cameras', () => {
   const timeline = buildTimeline([component('one', [3]), component('none', []), component('a', [0, 1])]);
   assert.deepEqual(timeline.segments.map((s) => s.componentId), ['a']);

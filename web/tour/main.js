@@ -269,7 +269,8 @@ async function advance(index) {
     await new Promise((resolve) => setTimeout(resolve, 1500));
     if (run !== state.run || !state.playing) return;
   }
-  if (next.componentId !== state.component.id) {
+  // A still-loading model would finish with overview() and stop the tour, so supersede that load.
+  if (next.componentId !== state.component.id || !window.__TOUR_READY__) {
     await selectComponent(next.componentId, true);
     if (run !== state.run || !state.playing) return;
     if (!window.__TOUR_READY__ || state.component.id !== next.componentId) return stop();
@@ -282,7 +283,7 @@ async function advance(index) {
 async function jumpToSegment(index) {
   stop();
   const segment = timeline.segments[index];
-  if (segment.componentId !== state.component.id) await selectComponent(segment.componentId);
+  if (segment.componentId !== state.component.id || !window.__TOUR_READY__) await selectComponent(segment.componentId);
   if (state.component.id === segment.componentId && window.__TOUR_READY__) showFrame(segment.first);
 }
 function drawRecordTimeline() {

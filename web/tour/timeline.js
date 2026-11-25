@@ -15,12 +15,15 @@ export function buildTimeline(components, gapSeconds = 2) {
     }
   });
   segments.sort((a, b) => a.start - b.start || a.order - b.order || a.first - b.first);
+  // Measure from the furthest covered time so a short segment inside a longer one hides no footage.
   const gaps = [];
+  let covered = segments[0]?.end ?? 0;
   for (let i = 1; i < segments.length; i += 1) {
     const previous = segments[i - 1], next = segments[i];
-    if (next.start > previous.end) {
-      gaps.push({ start: previous.end, end: next.start, kind: previous.componentId === next.componentId ? 'internal' : 'unconnected', after: i - 1, before: i });
+    if (next.start > covered) {
+      gaps.push({ start: covered, end: next.start, kind: previous.componentId === next.componentId ? 'internal' : 'unconnected', after: i - 1, before: i });
     }
+    covered = Math.max(covered, next.end);
   }
   return {
     duration: segments.reduce((max, segment) => Math.max(max, segment.end), 0),
