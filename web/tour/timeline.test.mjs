@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTimeline, segmentAt, clock } from './timeline.js';
+import { buildTimeline, segmentAt, clock, gapLabel } from './timeline.js';
 
 const component = (id, times) => ({ id, cameras: times.map((time) => ({ time })) });
 
@@ -51,4 +51,11 @@ test('clock formats minutes and seconds', () => {
   assert.equal(clock(0), '0:00');
   assert.equal(clock(110.3), '1:50');
   assert.equal(clock(246), '4:06');
+  assert.equal(clock(2.99), '0:03');
+});
+
+test('gapLabel names the gap kind and collapses sub-second gaps', () => {
+  assert.equal(gapLabel({ start: 38.9, end: 47.3, kind: 'unconnected' }), 'Jeda 0:39–0:47 · tidak tersambung');
+  assert.equal(gapLabel({ start: 149, end: 157, kind: 'internal' }), 'Jeda sumber 2:29–2:37 · lintasan tidak diinterpolasi');
+  assert.equal(gapLabel({ start: 164.4, end: 164.6, kind: 'unconnected' }), 'Pindah komponen di 2:44 · tidak tersambung');
 });

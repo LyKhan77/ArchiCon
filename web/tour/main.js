@@ -2,13 +2,15 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { calibrationDocument, validateCalibrationDocument } from './calibration.js';
+import { buildTimeline, segmentAt, clock, gapLabel } from './timeline.js';
 
 // Input positions, camera matrices, and floorplan coordinates already share Y-up axes.
 // Preserve them here; calibration changes displayed units only.
 const data = JSON.parse(document.getElementById('tour-data').textContent);
 const $ = (id) => document.getElementById(id);
 const NS = 'http://www.w3.org/2000/svg';
-const state = { component: null, index: 0, tab: '3d', touring: false, playing: false, nextAt: 0, gap: false, token: 0, evidence: true };
+const state = { component: null, index: 0, tab: '3d', touring: false, playing: false, nextAt: 0, segment: -1, transition: false, run: 0, token: 0, evidence: true };
+const timeline = buildTimeline(data.components);
 const drafts = new Map();
 const models = new Map();
 const loader = new GLTFLoader();
@@ -114,9 +116,9 @@ async function loadModel(component) {
   }
   return models.get(component.id);
 }
-async function selectComponent(id) {
+async function selectComponent(id, keepPlaying = false) {
   const token = ++state.token;
-  stop();
+  if (!keepPlaying) stop();
   state.component = data.components.find((item) => item.id === id);
   $('component').value = id;
   for (const button of $('component-list').querySelectorAll('[data-component]')) {
@@ -124,12 +126,12 @@ async function selectComponent(id) {
   }
   window.__TOUR_READY__ = false;
   state.index = 0;
-  state.gap = false;
+  state.segment = -1;
   state.touring = false;
   text('component-title', state.component.name);
   $('frame').max = Math.max(0, state.component.cameras.length - 1);
   $('frame').disabled = !state.component.cameras.length;
-  $('play').disabled = state.component.cameras.length < 2 || !renderer;
+  $('play').disabled = !timeline.segments.length || !renderer;
   $('real-length').value = '';
   $('roof').value = 65;
   drawPlan();
@@ -143,15 +145,14 @@ async function selectComponent(id) {
     if (currentModel) scene.remove(currentModel);
     currentModel = model;
     scene.add(model);
-    overview();
+    overview(keepPlaying);
     $('loading').hidden = true;
     window.__TOUR_READY__ = true;
   } catch (error) { if (token === state.token) fail(error); }
 }
-function overview() {
-  stop();
+function overview(keepPlaying = false) {
+  if (!keepPlaying) stop();
   state.touring = false;
-  state.gap = false;
   const [min, max] = state.component.bounds;
   const center = new THREE.Vector3(...min).add(new THREE.Vector3(...max)).multiplyScalar(0.5);
   const diagonal = Math.max(0.01, new THREE.Vector3(...max).distanceTo(new THREE.Vector3(...min)));
@@ -201,12 +202,11 @@ function updateFrameLabel() {
   text('frame-label', frame ? `${state.index + 1} / ${state.component.cameras.length} · ${frame.frame_id}` : 'tidak tersedia');
   text('time-label', frame ? `${number(frame.time)} s` : '—');
 }
-function showFrame(index, clearGap = true) {
+function showFrame(index) {
   state.index = Math.max(0, Math.min(index, state.component.cameras.length - 1));
   const frame = state.component.cameras[state.index];
   if (!frame || !camera) return;
   state.touring = true;
-  if (clearGap) state.gap = false;
   controls.enabled = false;
   // Matrix4.set takes row-major values. fromArray would transpose this contract.
   const matrix = new THREE.Matrix4().set(...frame.matrix.flat());
@@ -230,43 +230,125 @@ function showFrame(index, clearGap = true) {
   $('gap-status').classList.toggle('has-gap', !!gap);
   updateFrameLabel();
   updatePlanSelection();
+  updateRecordTimeline(frame);
   setPlayLabel();
+}
+function segmentOf(componentId, index) {
+  return timeline.segments.findIndex((s) => s.componentId === componentId && index >= s.first && index <= s.last);
+}
+function updateRecordTimeline(frame) {
+  state.segment = segmentOf(state.component.id, state.index);
+  const playhead = $('record-playhead');
+  if (playhead && timeline.duration > 0) playhead.style.left = `${Math.min(100, frame.time / timeline.duration * 100)}%`;
+  for (const button of $('record-timeline').querySelectorAll('[data-segment]')) {
+    if (Number(button.dataset.segment) === state.segment) button.setAttribute('aria-current', 'true');
+    else button.removeAttribute('aria-current');
+  }
+}
+function componentName(id) { return data.components.find((item) => item.id === id)?.name || id; }
+function showGapCard(gap, next) {
+  text('gap-card-title', gapLabel(gap));
+  text('gap-card-next', `Berikutnya: ${componentName(next.componentId)} · mulai ${clock(next.start)}`);
+  $('gap-card').classList.add('visible');
+}
+function hideGapCard() { $('gap-card').classList.remove('visible'); }
+function schedule(now) {
+  const segment = timeline.segments[state.segment];
+  const frames = state.component.cameras;
+  state.nextAt = now + (segment && state.index < segment.last ? Math.max(0, frames[state.index + 1].time - frames[state.index].time) * 1000 : 600);
+}
+// Each world keeps its own coordinates: a gap is a card and a cut, never a camera move.
+async function advance(index) {
+  const next = timeline.segments[index];
+  if (!next) return stop();
+  const run = ++state.run;
+  state.transition = true;
+  const gap = timeline.gaps.find((item) => item.before === index);
+  if (gap) {
+    showGapCard(gap, next);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    if (run !== state.run || !state.playing) return;
+  }
+  if (next.componentId !== state.component.id) {
+    await selectComponent(next.componentId, true);
+    if (run !== state.run || !state.playing) return;
+    if (!window.__TOUR_READY__ || state.component.id !== next.componentId) return stop();
+  }
+  hideGapCard();
+  showFrame(next.first);
+  state.transition = false;
+  schedule(performance.now());
+}
+async function jumpToSegment(index) {
+  stop();
+  const segment = timeline.segments[index];
+  if (segment.componentId !== state.component.id) await selectComponent(segment.componentId);
+  if (state.component.id === segment.componentId && window.__TOUR_READY__) showFrame(segment.first);
+}
+function drawRecordTimeline() {
+  const host = $('record-timeline');
+  const percent = (value) => `${(value / timeline.duration * 100).toFixed(3)}%`;
+  for (const gap of timeline.gaps) {
+    const span = document.createElement('span');
+    span.className = 'record-gap';
+    span.style.left = percent(gap.start);
+    span.style.width = percent(gap.end - gap.start);
+    span.title = gapLabel(gap);
+    host.append(span);
+  }
+  timeline.segments.forEach((segment, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'record-segment';
+    button.dataset.segment = index;
+    button.style.left = percent(segment.start);
+    button.style.width = percent(segment.end - segment.start);
+    const label = `${componentName(segment.componentId)} · ${clock(segment.start)}–${clock(segment.end)} · terverifikasi`;
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.addEventListener('click', () => jumpToSegment(index));
+    host.append(button);
+  });
+  const playhead = document.createElement('span');
+  playhead.id = 'record-playhead';
+  playhead.className = 'record-playhead';
+  playhead.setAttribute('aria-hidden', 'true');
+  host.append(playhead);
+  text('record-range', `0:00–${clock(timeline.duration)}`);
 }
 function setPlayLabel() {
   $('play').replaceChildren(document.createTextNode(state.playing ? 'Ⅱ ' : '▶ '));
   const span = document.createElement('span');
-  span.textContent = state.playing ? 'Jeda' : state.gap ? 'Lewati jeda & putar' : 'Putar tur';
+  span.textContent = state.playing ? 'Jeda' : 'Putar tur rekaman';
   $('play').append(span);
   $('play').setAttribute('aria-label', span.textContent);
 }
-function stop() { state.playing = false; setPlayLabel(); }
+function stop() {
+  state.playing = false;
+  state.transition = false;
+  state.run += 1;
+  hideGapCard();
+  setPlayLabel();
+}
 function play() {
   if (state.playing) return stop();
-  if (!state.component.cameras.length || !camera) return;
-  if (state.gap) showFrame(state.index + 1);
-  else if (state.index >= state.component.cameras.length - 1) showFrame(0);
-  else showFrame(state.index);
+  if (!timeline.segments.length || !camera) return;
   state.playing = true;
-  const next = state.component.cameras[state.index + 1];
-  state.nextAt = performance.now() + (next ? Math.max(0, next.time - state.component.cameras[state.index].time) * 1000 : 0);
   setPlayLabel();
+  const segment = timeline.segments[state.segment];
+  if (!state.touring) return advance(0);
+  if (!segment) return advance(segmentAt(timeline, state.component.cameras[state.index]?.time ?? 0));
+  if (state.index >= segment.last) return advance(state.segment === timeline.segments.length - 1 ? 0 : state.segment + 1);
+  showFrame(state.index);
+  schedule(performance.now());
 }
 function animate(now) {
   requestAnimationFrame(animate);
-  if (state.playing && now >= state.nextAt) {
-    const frames = state.component.cameras;
-    const next = frames[state.index + 1];
-    if (!next) stop();
-    else if (next.time - frames[state.index].time > 2) {
-      state.gap = true;
-      stop();
-      text('gap-status', `Tur berhenti: jeda sumber ${number(next.time - frames[state.index].time)} s. Tekan “Lewati jeda & putar” untuk lanjut.`);
-      $('gap-status').classList.add('has-gap');
-    } else {
-      showFrame(state.index + 1);
-      const following = frames[state.index + 1];
-      state.nextAt = now + (following ? Math.max(0, following.time - next.time) * 1000 : 0);
-    }
+  if (state.playing && !state.transition && now >= state.nextAt) {
+    const segment = timeline.segments[state.segment];
+    if (!segment) stop();
+    else if (state.index < segment.last) { showFrame(state.index + 1); schedule(now); }
+    else advance(state.segment + 1);
   }
   if (renderer && camera && state.tab === '3d') {
     if (!state.touring) controls.update();
@@ -443,7 +525,7 @@ function init() {
   document.title = `${data.title || 'Rekonstruksi ruang'} / ArchiCon`;
   text('component-count', String(data.components.length).padStart(2, '0'));
   const recordedViews = new Set(data.components.flatMap((component) => component.cameras.map((frame) => frame.frame_id)));
-  text('project-summary', `${data.components.length} komponen · ${recordedViews.size} sudut rekaman`);
+  text('project-summary', `${data.components.length} komponen · ${recordedViews.size} sudut rekaman · rekaman 0:00–${clock(timeline.duration)}`);
   text('source', typeof data.source === 'string' ? data.source : JSON.stringify(data.source));
   for (const limitation of data.limitations || []) {
     const item = document.createElement('li'); item.textContent = limitation; $('limitations').append(item);
@@ -476,6 +558,7 @@ function init() {
     button.addEventListener('click', () => selectComponent(component.id));
     $('component-list').append(button);
   }
+  drawRecordTimeline();
   try { init3d(); } catch (error) { fail(new Error(`WebGL tidak tersedia: ${error.message}`)); }
   $('component').addEventListener('change', (event) => selectComponent(event.target.value));
   $('tab-3d').addEventListener('click', () => setTab('3d'));

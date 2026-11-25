@@ -35,6 +35,12 @@ export function segmentAt(timeline, seconds) {
 }
 
 export function clock(seconds) {
-  const whole = Math.floor(seconds);
+  const whole = Math.round(seconds);
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+}
+
+export function gapLabel(gap) {
+  if (gap.kind === 'internal') return `Jeda sumber ${clock(gap.start)}–${clock(gap.end)} · lintasan tidak diinterpolasi`;
+  if (gap.end - gap.start < 1) return `Pindah komponen di ${clock(gap.start)} · tidak tersambung`;
+  return `Jeda ${clock(gap.start)}–${clock(gap.end)} · tidak tersambung`;
 }

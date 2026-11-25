@@ -122,6 +122,24 @@ canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 .timeline input { margin-top: 3px; display: block; }
 .gap-status { font-size: 11px; color: var(--muted); margin-top: 4px; line-height: 1.5; }
 .gap-status.has-gap { color: var(--warning); }
+.record-heading { display: flex; justify-content: space-between; gap: 16px; margin-top: 12px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.record-timeline { position: relative; height: 16px; margin-top: 4px; border: 1px solid var(--subtle-border); background: repeating-linear-gradient(135deg, var(--layer) 0 3px, var(--canvas) 3px 6px); }
+.record-gap { position: absolute; top: 0; bottom: 0; }
+.record-segment { position: absolute; top: 0; bottom: 0; min-width: 2px; padding: 0; border: 0; border-inline: 1px solid var(--canvas); background: var(--blue); cursor: pointer; }
+.record-segment:hover { background: #4589ff; }
+.record-segment[aria-current='true'] { outline: 2px solid var(--text); outline-offset: -2px; }
+.record-segment:focus-visible { outline: 2px solid #fff; outline-offset: 1px; z-index: 2; }
+.record-playhead { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--text); pointer-events: none; z-index: 1; }
+.record-legend { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 6px; font-size: 11px; color: var(--muted); }
+.record-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.record-legend i { display: inline-block; width: 16px; height: 8px; border: 1px solid var(--subtle-border); }
+.legend-verified { background: var(--blue); }
+.legend-gap { background: repeating-linear-gradient(135deg, var(--layer) 0 3px, var(--canvas) 3px 6px); }
+.gap-card { position: absolute; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center; padding: 24px; background: #161616eb; opacity: 0; visibility: hidden; transition: opacity 300ms ease, visibility 300ms; pointer-events: none; }
+.gap-card.visible { opacity: 1; visibility: visible; }
+.gap-card > div { display: flex; flex-direction: column; gap: 8px; max-width: 480px; padding: 20px 24px; border-left: 3px solid var(--border); background: var(--layer); }
+.gap-card strong { font-weight: 400; font-size: 16px; }
+.gap-card small { color: var(--muted); font-size: 12px; }
 .plan-stage { color-scheme: light; color: #161616; background-color: #f4f4f4; background-image: linear-gradient(#e0e0e080 1px, transparent 1px), linear-gradient(90deg, #e0e0e080 1px, transparent 1px); background-size: 24px 24px; display: flex; flex-direction: column; }
 .plan-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 24px; background: #f4f4f4f5; }
 .plan-heading .eyebrow { color: #6f6f6f; font-size: 11px; }

@@ -61,11 +61,12 @@
           <div id="plan-host" aria-label="Denah dua dimensi interaktif"></div>
           <div class="plan-legend"><span><i class="legend-wall"></i>Irisan geometri</span><span><i class="legend-path"></i>Lintasan kamera</span><span><i class="legend-camera"></i>Kamera rekaman</span></div>
         </section>
+        <div id="gap-card" class="gap-card" role="status" aria-live="polite"><div><span class="eyebrow">Perpindahan komponen</span><strong id="gap-card-title">—</strong><small id="gap-card-next">—</small></div></div>
         <div id="loading" class="loading" role="status"><svg class="loading-mark" viewBox="0 0 28 28" aria-hidden="true"><path d="m4 22 10-17 10 17M8 16h12M14 5v17"/></svg><strong>Menyiapkan ruang…</strong><small>Model dan aset tersedia di HTML ini.</small></div>
       </div>
       <section id="tour-controls" class="transport" aria-label="Tur kamera rekaman">
         <button id="play" class="play-button" disabled aria-label="Putar tur kamera">▶ <span>Putar tur</span></button>
-        <div class="timeline"><div class="timeline-label"><label for="frame">Kamera rekaman <strong id="frame-label">—</strong></label><span id="time-label">—</span></div><input id="frame" type="range" min="0" max="0" step="1" value="0" disabled><div id="gap-status" class="gap-status" role="status">Pilih kamera untuk melihat sudut rekaman.</div></div>
+        <div class="timeline"><div class="timeline-label"><label for="frame">Kamera rekaman <strong id="frame-label">—</strong></label><span id="time-label">—</span></div><input id="frame" type="range" min="0" max="0" step="1" value="0" disabled><div id="gap-status" class="gap-status" role="status">Pilih kamera untuk melihat sudut rekaman.</div><div class="record-heading"><span>Urutan waktu rekaman</span><span id="record-range">—</span></div><div id="record-timeline" class="record-timeline" role="group" aria-label="Urutan waktu rekaman; pilih segmen untuk melompat"></div><div class="record-legend"><span><i class="legend-verified" aria-hidden="true"></i>Terverifikasi</span><span><i class="legend-gap" aria-hidden="true"></i>Jeda · tidak tersambung</span></div></div>
       </section>
       <section id="measure-controls" class="measure-panel" hidden aria-label="Pengukuran dan kalibrasi">
         <div class="measure-intro"><span class="eyebrow">Ukur &amp; kalibrasi</span><p id="measure-help">Klik dua titik pada denah untuk mengukur.</p><button id="reset-points" class="quiet-button">Bersihkan titik</button></div>
