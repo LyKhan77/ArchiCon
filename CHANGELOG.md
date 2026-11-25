@@ -8,7 +8,8 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 
 - The room tour plays every component in recording order. A timeline strip shows verified segments and labelled gaps, and a gap card fades to the next component with no camera interpolation (spec D6, without predicted segments).
 - `run_pipeline.py repackage --job-id JOB` builds a new delivery version with the current viewer from the stored review bundle. It runs only for a completed job whose review is still pending.
-- `lantai3-videopanjang-v3` delivery `v002` uses the new tour. Browser QA passed; `v001` is unchanged.
+- `repackage` re-verifies the stored bundle hashes and refuses jobs in a refinement round.
+- `lantai3-videopanjang-v3` deliveries `v002` and `v003` use the new tour; `v003` carries the final-review fixes. Browser QA passed; `v001` is unchanged.
 
 ### Long-sequence job v3 — 2026-11-25
 
