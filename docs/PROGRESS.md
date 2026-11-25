@@ -1,5 +1,9 @@
 # Progres eksekusi — 26 Oktober 2026
 
+## Pembersihan workspace — 25 November 2026
+
+Atas persetujuan pengguna, folder job, produk `end_product` dan run eksperimen lepas berikut dihapus dari lokal dan server: 16 job lama Oktober (lantai2_part4, lantai3_adaptive, aligned, dense, global, part1, part2_1023, longseq_baseline, stationary-test, workshop_1028), `lantai3-videopanjang-v2`, E1 `A001`, E2 `A001`, serta run `*_l3p2_*`, `bench_*` dan `*_glass*`. Yang disimpan: `lantai3-videopanjang`, `lantai3-videopanjang-v3`, `workshop-lantai3-pt1`, E1 `A002`, `outputs/archive`, `end_product/part1`, `part2` dan cache layout. Bagian riwayat di bawah tetap menjadi catatan, tetapi file bukti run yang dihapus tidak tersedia lagi.
+
 ## v3: depth and tour from E1 cameras on `lantai3-videopanjang` — 25 November 2026
 
 Job `lantai3-videopanjang-v3` reuses the v1 audit (`…S02_audit_693463aa_A004`) and the E1 cameras (`lantai3-videopanjang_E1_camera_A002`) via `--reuse-config`. DA3 depth ran on the authorized GPU only.
