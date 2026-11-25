@@ -4,6 +4,12 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 
 ## [Unreleased]
 
+### Recording-timeline tour — 2026-11-25
+
+- The room tour plays every component in recording order. A timeline strip shows verified segments and labelled gaps, and a gap card fades to the next component with no camera interpolation (spec D6, without predicted segments).
+- `run_pipeline.py repackage --job-id JOB` builds a new delivery version with the current viewer from the stored review bundle. It runs only for a completed job whose review is still pending.
+- `lantai3-videopanjang-v3` delivery `v002` uses the new tour. Browser QA passed; `v001` is unchanged.
+
 ### Long-sequence job v3 — 2026-11-25
 
 - `lantai3-videopanjang-v3` runs depth, TSDF and the tour from the E1 cameras. It has 10 components and no failures, but S06G finds no validated alignment, so the components stay separate. Review is pending.

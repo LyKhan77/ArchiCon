@@ -13,6 +13,8 @@ Job `lantai3-videopanjang-v3` reuses the v1 audit (`…S02_audit_693463aa_A004`)
 
 - E1 components do not share the 6 frames that S06G needs per edge, so every component except `main` stays a separate fallback world.
 - The delivery is `end_product/lantai3-videopanjang-v3/v001`. Review is pending and quality is unassessed.
+- Delivery `v002` repackages the same products with the recording-timeline tour. It has 11 segments across 10 components, one internal source gap (2:29–2:37) and browser QA passed offline. The `v001` manifest SHA is unchanged.
+- The user checked v3 by eye: each component is intact with tolerable noise, and the camera paths follow the recording smoothly.
 
 ## E2: loop detection on `lantai3-videopanjang` — 24 November 2026
 

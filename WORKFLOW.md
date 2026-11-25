@@ -159,6 +159,14 @@ rtk proxy .venv/bin/python scripts/run_pipeline.py prepare-review --job-id rekam
 
 Paket memuat job/ronde, fingerprint, komponen, coverage/gaps, kegagalan komponen, gambar aktual serta SHA bukti/bundle/manifest produk. Folder sama berisi `review-prompt.md` dan `review-schema.json`. Reviewer harus membuka source/render, overview dan denah setiap world; statistik saja tidak cukup. Bukti di luar budget ditandai incomplete dan tidak boleh accepted.
 
+Untuk mengemas ulang job yang sudah selesai dengan viewer terbaru, selama review masih pending dan tanpa refinement tertunda:
+
+```bash
+rtk proxy .venv/bin/python scripts/run_pipeline.py repackage --job-id rekaman_baru_001
+```
+
+Perintah ini memakai `review-bundle.json` yang tersimpan, membuat delivery `vNNN` baru, menjalankan browser QA dan menyiapkan request review baru. Versi lama tidak diubah dan stage numerik tidak dijalankan ulang.
+
 Pengguna memulai review saat diperlukan. Setelah JSON disimpan sesuai schema:
 
 ```bash
