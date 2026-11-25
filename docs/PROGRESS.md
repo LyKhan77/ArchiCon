@@ -25,7 +25,16 @@ Both attempts are seeded from the baseline database on 4 CPU threads, with intri
 - E2 joins 6.9–55.1 with 56.5–126.6 through a loop link, not across 55–56 s.
   - The strongest links are 0:15–0:25 ↔ 1:50 (up to 72 shared 3D points per image pair, 239 shared points in total).
   - E2 also splits the 126–148 s end into two worlds.
-- **Not yet validated.** The loop pairs need a manual check before E2 is used for depth or a tour.
+- The user checked six loop pairs (0:08–0:21 ↔ 1:45–1:51) by eye. Each pair views the same direction from a different position.
+- The E2 poses agree with that check: view angles of 8–28° (58° for one pair) and centre distances of 1.6–4.6 units, in a model about 12 units across.
+
+Job `lantai2-pt1-e2` reuses the baseline audit and the E2 cameras via `--reuse-config`. DA3 depth ran on the authorized GPU only, and the worker took about 6 minutes.
+
+- S06G status is `aligned_partial`. `main`, `component_001` and `component_002` are aligned into one architecture world with 362 cameras covering 6.9–148.1 s.
+- `component_003` (0.0–6.1 s, 13 frames) stays a separate fallback world.
+- `component_004` (2 frames) is rejected by camera quality.
+- The delivery is `end_product/lantai2-pt1-e2/v001`. Browser QA passed, offline, with 2 components. Review is pending and quality is unassessed.
+- The earlier job `lantai2-pt1` and its delivery are unchanged.
 
 ## v3: depth and tour from E1 cameras on `lantai3-videopanjang` — 25 November 2026
 
