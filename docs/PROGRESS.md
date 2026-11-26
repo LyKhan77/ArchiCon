@@ -4,6 +4,40 @@
 
 Atas persetujuan pengguna, folder job, produk `end_product` dan run eksperimen lepas berikut dihapus dari lokal dan server: 16 job lama Oktober (lantai2_part4, lantai3_adaptive, aligned, dense, global, part1, part2_1023, longseq_baseline, stationary-test, workshop_1028), `lantai3-videopanjang-v2`, E1 `A001`, E2 `A001`, serta run `*_l3p2_*`, `bench_*` dan `*_glass*`. Yang disimpan: `lantai3-videopanjang`, `lantai3-videopanjang-v3`, `workshop-lantai3-pt1`, E1 `A002`, `outputs/archive`, `end_product/part1`, `part2` dan cache layout. Bagian riwayat di bawah tetap menjadi catatan, tetapi file bukti run yang dihapus tidak tersedia lagi.
 
+## E3: merged camera models on `lantai3-pt1` and `lantai2-pt1` — 26 November 2026
+
+**Why.** The `lantai3-pt1-e2` tour looked noisy. S06G concatenates the component meshes without duplicate removal, and these components overlap heavily:
+
+| Measure | `lantai3-pt1-e2` | `lantai2-pt1-e2` |
+|---|---:|---:|
+| Share of `main` overlapping `component_001` | 82% | 27% |
+| Overlap that is offset rather than coincident | 76% | — |
+| Median offset, as % of the diagonal | 1.18 | 0.40 |
+
+The camera fit on the shared frames is near exact (centre residual about 0.03%), so the offset comes from separate per-component depth and TSDF.
+
+**E3** (`--merge-shared-models`) is seeded from the E2 database, which holds the loop matches the user checked. It re-verifies with intrinsics frozen from `component_000`, maps with `min_model_size=10`, then merges models that share at least 6 registered frames:
+
+- Sim(3) fitted on the shared camera centres.
+- Re-triangulation from the database.
+- One global bundle adjustment.
+
+The seed database SHAs are unchanged.
+
+| Run | Models from mapping | Merge | Result | Median / p95 px |
+|---|---|---|---|---|
+| `lantai3-pt1_E3_camera_A001` | 2 (20 shared frames) | merged: scale 0.597, centre residual 5.8e-5 relative, error 0.88 / 0.91 → 0.94 px, 21,963 points | 1 component, 265 frames, 6.5–131.0 s | 0.73 / 2.58 |
+| `lantai2-pt1_E3_camera_A001` | 1 large model (362 frames) plus 1 rejected 2-frame model | not needed | 1 component, 6.9–148.1 s | 0.76 / 2.54 |
+
+- In `lantai3-pt1`, the frames at 34.99–36.76 s are no longer registered compared with E2. This is around the old overexposed 37 s split.
+
+**Jobs `lantai3-pt1-e3` and `lantai2-pt1-e3`** reuse their baseline audits and the E3 cameras. DA3 depth ran on the authorized GPU only, one job after the other.
+
+- Each tour has one `main` world: 265 cameras over 6.5–131.0 s, and 362 cameras over 6.9–148.1 s.
+- S06G reports `no_alignment` because there is a single component, so nothing is concatenated.
+- Browser QA passed, offline, with 1 component each.
+- The deliveries are `end_product/lantai3-pt1-e3/v001` and `end_product/lantai2-pt1-e3/v001`. Review is pending and quality is unassessed.
+
 ## Baseline and E2 on `lantai3-pt1` — 26 November 2026
 
 This is a second test of the E2 workflow, on `raw_videos/lantai3_part1.MOV` (131 s). The user notes that the recording does not end where it started.
