@@ -4,6 +4,12 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 
 ## [Unreleased]
 
+### Camera model merge (E3) — 2026-11-26
+
+- `scripts/reconstruct_full_cameras.py --merge-shared-models` merges camera models that share at least 6 registered frames into the largest model, using a Sim(3) fitted on the shared camera centres (residual at most 0.02 × extent). It then re-triangulates from the database and runs one global bundle adjustment, with intrinsics frozen when they are fixed.
+- Depth and TSDF are then built once for the linked span, instead of S06G concatenating offset meshes that overlap.
+- Models outside the root's linked group stay separate. The run report records `model_merge`.
+
 ### Recording-timeline tour — 2026-11-25
 
 - The room tour plays every component in recording order. A timeline strip shows verified segments and labelled gaps, and a gap card fades to the next component with no camera interpolation (spec D6, without predicted segments).
