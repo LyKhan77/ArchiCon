@@ -4,6 +4,38 @@
 
 Atas persetujuan pengguna, folder job, produk `end_product` dan run eksperimen lepas berikut dihapus dari lokal dan server: 16 job lama Oktober (lantai2_part4, lantai3_adaptive, aligned, dense, global, part1, part2_1023, longseq_baseline, stationary-test, workshop_1028), `lantai3-videopanjang-v2`, E1 `A001`, E2 `A001`, serta run `*_l3p2_*`, `bench_*` dan `*_glass*`. Yang disimpan: `lantai3-videopanjang`, `lantai3-videopanjang-v3`, `workshop-lantai3-pt1`, E1 `A002`, `outputs/archive`, `end_product/part1`, `part2` dan cache layout. Bagian riwayat di bawah tetap menjadi catatan, tetapi file bukti run yang dihapus tidak tersedia lagi.
 
+## Baseline and E2 on `lantai3-pt1` — 26 November 2026
+
+This is a second test of the E2 workflow, on `raw_videos/lantai3_part1.MOV` (131 s). The user notes that the recording does not end where it started.
+
+**Baseline job `lantai3-pt1`.** Matching is sequential with overlap 32 and no loop detection. The delivery is `end_product/lantai3-pt1/v001` and browser QA passed.
+
+- The tour has 2 worlds:
+  - `architecture`, 5.4–36.8 s, built from `component_001` and `component_002` (20 shared frames).
+  - `main`, 38.5–131.0 s.
+- At 36.8–38.1 s:
+  - Keypoints drop to 260–400, against 900–1,600 normally.
+  - The image brightens and is partly overexposed.
+  - Two frames are blurred.
+  - Five frames do not register, and no pair crossing 37 s has inliers.
+- The 0–4.7 s frames match each other but do not register.
+
+**E2 `lantai3-pt1_E2_camera_A001`** uses the same flags as for `lantai2-pt1`.
+
+- The 37 s split remains.
+- Loop detection links 0:07–0:30 with 1:49–1:50:
+  - 9–29 shared 3D points per pair.
+  - View angles of 16–44°.
+  - Centre distances of 5.2–7.1 units, in a model about 10.5 units across.
+- The 108.5–117.9 s frames register in both `component_000` and `component_001` (20 shared frames).
+- The user checked six pairs by eye. At 1:49 the camera is at a different position but looks in almost the same direction.
+
+**Job `lantai3-pt1-e2`** reuses the baseline audit and the E2 cameras. DA3 depth ran on the authorized GPU only.
+
+- S06G aligns `main`, `component_001` and `component_002`, leaving no fallback world.
+- The tour has one architecture world: 274 cameras covering 6.5–131.0 s.
+- The delivery is `end_product/lantai3-pt1-e2/v001`. Browser QA passed, offline, with 1 component. Review is pending and quality is unassessed.
+
 ## E1/E2 cameras on `lantai2-pt1` — 25 November 2026
 
 The baseline S03 for `lantai2-pt1` (sequential matching, overlap 32, no loop detection) has two accepted worlds that split at 55–56 s.
