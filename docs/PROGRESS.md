@@ -4,6 +4,35 @@
 
 Atas persetujuan pengguna, folder job, produk `end_product` dan run eksperimen lepas berikut dihapus dari lokal dan server: 16 job lama Oktober (lantai2_part4, lantai3_adaptive, aligned, dense, global, part1, part2_1023, longseq_baseline, stationary-test, workshop_1028), `lantai3-videopanjang-v2`, E1 `A001`, E2 `A001`, serta run `*_l3p2_*`, `bench_*` dan `*_glass*`. Yang disimpan: `lantai3-videopanjang`, `lantai3-videopanjang-v3`, `workshop-lantai3-pt1`, E1 `A002`, `outputs/archive`, `end_product/part1`, `part2` dan cache layout. Bagian riwayat di bawah tetap menjadi catatan, tetapi file bukti run yang dihapus tidak tersedia lagi.
 
+## Workshop: UI baseline and E3 camera run — 26 November 2026
+
+**Job `workshop-e3`** was started by the user from the UI. It is a baseline run: sequential matching with overlap 32, no loop detection, no merge. The recording is a 69 s loop around one workshop room, sampled at 167 frames.
+
+The tour has 3 worlds:
+
+| World | Span | Cameras |
+|---|---|---:|
+| Combined architecture (`main` + `component_001`, 20 shared frames) | 7.2–69.0 s | 134 |
+| `component_002` | 0.1–7.2 s | 15 |
+| `component_003` | 47.1–47.8 s | 3 |
+
+The causes:
+
+- **0–7 s** shares only frame 7.19 with `main`. Frames 6.05 and 6.52 match 7.19 with 79–112 inliers, but have 0 inliers with 7.87 s onward, because the camera turns quickly. S06G needs 6 shared frames.
+- **47.5–54.1 s** (16 frames) do not register, despite 1,300–2,200 keypoints and up to 400 inliers between neighbours.
+  - The camera barely moves here (motion 0.009–0.03), so there is little parallax.
+  - Intrinsics are unrefined, so every pair is verified as `UNCALIBRATED` and pure rotation cannot be told apart.
+
+**E3 `workshop-e3_E3_camera_A001`** runs on CPU in one attempt. It uses the seed features only, sequential overlap 32, quadratic overlap and loop detection, intrinsics frozen from `component_000`, `min_model_size=10` and `--merge-shared-models`.
+
+- Mapping alone returns a single model, so no merge is needed. It holds 160 of 167 frames over 0.1–50.8 and 55.0–69.0 s, with median 0.68 px and p95 2.38 px.
+- Only 51.5–54.1 s stays unregistered.
+- The seed database SHA is unchanged.
+- The long-range links are strong: 74–254 shared 3D points per image pair. For example, 0:05–0:06 ↔ 0:30 has view angles of 10–16° and a centre distance of about 2 median steps.
+- The user checked 8 loop pairs by eye. All show the same place.
+  - Pairs 4–6 show a person present in one frame and gone in the other.
+  - In pair 7 the two viewpoints are far apart but face the same left corner.
+
 ## E3: merged camera models on `lantai3-pt1` and `lantai2-pt1` — 26 November 2026
 
 **Why.** The `lantai3-pt1-e2` tour looked noisy. S06G concatenates the component meshes without duplicate removal, and these components overlap heavily:
