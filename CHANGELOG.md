@@ -6,7 +6,7 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 
 ### Camera model merge (E3) — 2026-11-26
 
-- `scripts/reconstruct_full_cameras.py --merge-shared-models` merges camera models that share at least 6 registered frames into the largest model, using a Sim(3) fitted on the shared camera centres (residual at most 0.02 × extent). It then re-triangulates from the database and runs one global bundle adjustment, with intrinsics frozen when they are fixed.
+- `scripts/reconstruct_full_cameras.py --merge-shared-models` merges camera models that share at least 6 registered frames into the largest model, using a Sim(3) fitted on the shared camera centres. It applies the same gate as S06G: conditioned centres, a positive scale, centre residual at most 0.02 × the shared trajectory extent, and orientation within 3°. A rejected model keeps its own coordinates. The attempt fails if the error after BA exceeds 1.5× the worst input model. It then re-triangulates from the database and runs one global bundle adjustment, with intrinsics frozen when they are fixed.
 - Depth and TSDF are then built once for the linked span, instead of S06G concatenating offset meshes that overlap.
 - Models outside the root's linked group stay separate. The run report records `model_merge`.
 
