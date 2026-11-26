@@ -37,6 +37,10 @@ The seed database SHAs are unchanged.
 - S06G reports `no_alignment` because there is a single component, so nothing is concatenated.
 - Browser QA passed, offline, with 1 component each.
 - The deliveries are `end_product/lantai3-pt1-e3/v001` and `end_product/lantai2-pt1-e3/v001`. Review is pending and quality is unassessed.
+- User visual check:
+  - `lantai2-pt1-e3` is tidy and smooth. The user notes the room is simpler and the recording steadier.
+  - `lantai3-pt1-e3` is better than E2, but some point-cloud noise remains.
+  - Overall: an improvement, not fully clean.
 
 ## Baseline and E2 on `lantai3-pt1` — 26 November 2026
 
