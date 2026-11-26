@@ -140,7 +140,8 @@ class FullCameraCliTests(unittest.TestCase):
                                max_image_size=960, max_features=4096, camera_model='OPENCV',
                                matching='exhaustive', overlap=16, loop_detection=False,
                                seed_database_run=None, fixed_intrinsics_from=None, min_model_size=3,
-                               seed_features_only=False, quadratic_overlap=False)
+                               seed_features_only=False, quadratic_overlap=False,
+                               merge_shared_models=False)
         return audit, run, args
 
     def setup_seed(self, root, manifest_sha=None, status='camera_passed'):
@@ -388,6 +389,25 @@ class FullCameraCliTests(unittest.TestCase):
     def test_sequential_loop_detection_flag_reaches_pairing(self):
         self.check_cpu_models('sequential', loop_detection=True)
 
+    def test_merge_flag_passes_models_through_merge(self):
+        self.check_cpu_models('exhaustive', merge=True)
+
+    def test_without_merge_flag_models_untouched(self):
+        self.check_cpu_models('exhaustive')
+
+    def test_merge_error_fails_attempt(self):
+        cli = self.cli()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / 'outputs').mkdir()
+            with patch.object(cli, 'ROOT', root), \
+                    patch.object(cli, 'run_full', side_effect=RuntimeError('triangulation failed')):
+                result = cli.main(['--audit-run', 'audit', '--run-id', 'merge_full', '--merge-shared-models'])
+            self.assertEqual(result, 2)
+            status = json.loads((root / 'outputs/merge_full/status.json').read_text())
+            self.assertEqual(status['status'], 'failed')
+            self.assertIn('triangulation failed', status['reason'])
+
     def test_nonpositive_overlap_rejected_before_reconstruction(self):
         cli = self.cli()
         with tempfile.TemporaryDirectory() as tmp:
@@ -399,7 +419,7 @@ class FullCameraCliTests(unittest.TestCase):
             status = json.loads((root / 'outputs/new_full/status.json').read_text())
             self.assertIn('overlap', status['reason'])
 
-    def check_cpu_models(self, matching_mode, loop_detection=False, seeded=False, features_only=False):
+    def check_cpu_models(self, matching_mode, loop_detection=False, seeded=False, features_only=False, merge=False):
         cli = self.cli()
         class Model:
             def __init__(self, ids, undistorted=False):
@@ -492,7 +512,13 @@ class FullCameraCliTests(unittest.TestCase):
             if matching_mode == 'sequential':
                 args.max_image_size, args.max_features = 1600, 8192
             original_manifest = (audit / 'frame_manifest.json').read_bytes()
-            with patch.object(cli, 'evaluate_resources', return_value={'resource_ready': True}), \
+            args.merge_shared_models = merge
+            merge_calls = []
+            def fake_merge(p, models_in, database, images, output, threads, frozen_intrinsics):
+                merge_calls.append(dict(output=output, threads=threads, frozen=frozen_intrinsics))
+                return {2: models_in[2], 9: models_in[9]}, {'merged': True, 'absorbed': [{'model_id': 8}]}
+            with patch('room_reconstruction.model_merge.merge_shared_models', side_effect=fake_merge), \
+                    patch.object(cli, 'evaluate_resources', return_value={'resource_ready': True}), \
                     patch.dict('sys.modules', {'pycolmap': fake}), \
                     patch.dict(os.environ), \
                     patch('room_reconstruction.poses.observation_residuals', return_value=[.1, .5]), \
@@ -500,6 +526,15 @@ class FullCameraCliTests(unittest.TestCase):
                         'seed_database_run': 'seed', 'matching_policy': {'mode': 'sequential', 'overlap': 32}}) as seed:
                 report = cli.run_full(root, run, args)
             self.assertEqual(seed.called, seeded)
+            self.assertEqual(report['camera_policy']['merge_shared_models'], merge)
+            if merge:
+                self.assertEqual(merge_calls, [dict(output=run / 'sparse/merged', threads=4, frozen=False)])
+                self.assertTrue(report['model_merge']['merged'])
+                self.assertEqual(len(report['components']), 2)
+                self.assertTrue(report['model_relationship'].startswith('Models sharing'))
+                return
+            self.assertEqual(merge_calls, [])
+            self.assertIsNone(report.get('model_merge'))
             self.assertEqual(report['camera_policy']['min_model_size'], 10 if seeded else 3)
             self.assertEqual(report['camera_policy']['intrinsics_refinement'], 'frozen' if seeded else 'refined')
             if features_only:

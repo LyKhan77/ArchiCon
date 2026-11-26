@@ -19,6 +19,10 @@ from room_reconstruction.provenance import create_run_dir, git_snapshot, load_ya
 from room_reconstruction.resources import ResourcePolicy, evaluate_resources, parse_mem_available
 
 
+MERGED_RELATIONSHIP = ('Models sharing ≥6 registered frames merged by Sim(3) on shared camera centres, '
+                       're-triangulated and bundle-adjusted; other models kept separate')
+
+
 def progress(run, message):
     line = f'{datetime.now(timezone.utc).isoformat()} {message}'
     with (run / 'progress.log').open('a') as stream:
@@ -133,6 +137,7 @@ def run_full(root, run, args):
     from room_reconstruction.full_cameras import (select_full_frames, production_cameras,
                                                   component_quality, coverage_summary)
     from room_reconstruction.poses import copy_pilot_images, observation_residuals
+    from room_reconstruction import model_merge
     frames = select_full_frames(manifest['frames'])
     common = {'audit_run': args.audit_run, 'scope': manifest.get('scope'),
               'audit_manifest_sha256': sha256_file(manifest_path),
@@ -145,7 +150,8 @@ def run_full(root, run, args):
                   'num_threads': args.threads},
               'camera_policy': {'min_model_size': args.min_model_size,
                   'intrinsics_refinement': 'frozen' if args.fixed_intrinsics_from else 'refined',
-                  'seed_database_run': args.seed_database_run, 'seed': None},
+                  'seed_database_run': args.seed_database_run, 'seed': None,
+                  'merge_shared_models': args.merge_shared_models},
               'evaluation_scope': 'All audit splits used as production input; no unbiased held-out evaluation',
               'nvs_metrics': 'unavailable; production input includes original audit validation images'}
     import numpy as np
@@ -215,6 +221,12 @@ def run_full(root, run, args):
     progress(run, f"CPU incremental mapping; min_model_size={args.min_model_size}; "
                   f"intrinsics {common['camera_policy']['intrinsics_refinement']}; preserve all returned models")
     models = p.incremental_mapping(database, images, sparse, options=mapping)
+    if args.merge_shared_models:
+        progress(run, 'CPU merge of models sharing registered frames; re-triangulation and global BA')
+        models, common['model_merge'] = model_merge.merge_shared_models(
+            p, models, database, images, sparse / 'merged', args.threads, bool(args.fixed_intrinsics_from))
+        progress(run, f"Model merge: merged={common['model_merge']['merged']} "
+                      f"absorbed={[row['model_id'] for row in common['model_merge']['absorbed']]}")
     ordered = sorted(models.items(), key=lambda item: (-len(item[1].reg_image_ids()), int(item[0])))
     (run / 'components').mkdir()
     by_name = {Path(row['image_path']).name: row for row in frames}
@@ -293,7 +305,8 @@ def run_full(root, run, args):
     passed = any(row['accepted'] for row in components)
     report = dict(common, stage='camera_full', components=components, candidate_model_count=len(components),
         component_count=len(components), accepted_component_count=sum(row['accepted'] for row in components),
-        model_relationship='Returned models may overlap; retained in separate coordinate frames; no forced merging',
+        model_relationship=MERGED_RELATIONSHIP if common.get('model_merge', {}).get('merged') else
+            'Returned models may overlap; retained in separate coordinate frames; no forced merging',
         camera_ready=passed, quality={'passed': passed, 'scope': 'At least one accepted component; coverage reported separately'},
         runtime_versions={'python': platform.python_version(), 'numpy': np.__version__, 'pycolmap': p.__version__},
         elapsed_seconds=time.monotonic() - started, **coverage)
@@ -321,6 +334,8 @@ def main(argv=None):
     parser.add_argument('--seed-features-only', action='store_true',
                         help='Reuse only seed features; clear seed matches and run the matching options')
     parser.add_argument('--quadratic-overlap', action='store_true')
+    parser.add_argument('--merge-shared-models', action='store_true',
+                        help='Merge models sharing >=6 registered frames before export (re-triangulate + global BA)')
     args = parser.parse_args(argv)
     try:
         run = create_run_dir(ROOT.resolve(), args.run_id)
