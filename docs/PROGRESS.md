@@ -35,6 +35,7 @@ Job `lantai2-pt1-e2` reuses the baseline audit and the E2 cameras via `--reuse-c
 - `component_004` (2 frames) is rejected by camera quality.
 - The delivery is `end_product/lantai2-pt1-e2/v001`. Browser QA passed, offline, with 2 components. Review is pending and quality is unassessed.
 - The earlier job `lantai2-pt1` and its delivery are unchanged.
+- The user checked the tour by eye. The result is better than the baseline, and the combined architecture world is connected almost completely.
 
 ## v3: depth and tour from E1 cameras on `lantai3-videopanjang` — 25 November 2026
 
