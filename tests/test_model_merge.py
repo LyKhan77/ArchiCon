@@ -18,7 +18,7 @@ class FakeImage:
         return self.center.copy()
 
     def cam_from_world(self):
-        return self.center.copy()
+        return SimpleNamespace(matrix=lambda c=self.center.copy(): np.column_stack([np.eye(3), -c]))
 
     def reset_point3D_for_point2D(self, index):
         self.reset.append(index)
@@ -33,7 +33,7 @@ class FakeFrame:
 
     def __setattr__(self, key, value):
         if key == 'rig_from_world':
-            self.image.center = np.asarray(value, dtype=float)
+            self.image.center = -np.asarray(value.matrix(), dtype=float)[:, 3]
         object.__setattr__(self, key, value)
 
 
@@ -54,7 +54,7 @@ class FakeModel:
 
     def transform(self, sim):
         for image in self.images.values():
-            image.center = sim.s * image.center + sim.t
+            image.center = sim.m[:, :3] @ image.center + sim.m[:, 3]
 
     def add_image_with_trivial_frame(self, image):
         image.image_id = max(self.images) + 1 if image.image_id in self.images else image.image_id
@@ -72,17 +72,20 @@ class FakeModel:
     def num_points3D(self):
         return 99
 
+    error = 0.5
+
     def compute_mean_reprojection_error(self):
-        return 0.5
+        return self.error
 
 
-def model(names, offset=(0, 0, 0), scramble=False):
+def model(names, offset=(0, 0, 0), scramble=False, line=False):
     centers = {}
     for name in names:
         index = int(name[1:])
-        point = np.array([index * 1.0, (index % 3) * 0.5, (index % 5) * 0.25]) + np.asarray(offset)
+        point = np.array([index * 1.0, 0 if line else (index % 3) * 0.5, 0 if line else (index % 5) * 0.25])
+        point = point + np.asarray(offset)
         if scramble:
-            point = point + np.array([0, (index * 7919 % 13) * 3.0, 0])
+            point = point + np.array([0, (index % 2) * 1.0, 0])
         centers[name] = point
     return FakeModel(centers)
 
@@ -92,21 +95,21 @@ def names(start, stop):
 
 
 class MergeSharedModelsTests(unittest.TestCase):
-    def fake(self, sim_fails=False):
+    def fake(self, error_after=None):
         calls = {'triangulate': [], 'ba': []}
 
-        def estimate(src, tgt):
-            if sim_fails:
-                return None
-            return SimpleNamespace(scale=np.array([1.0]), s=1.0, t=np.mean(tgt, axis=0) - np.mean(src, axis=0))
+        def adjust(reconstruction, options):
+            calls['ba'].append(options)
+            if error_after is not None:
+                reconstruction.error = error_after
 
         def triangulate(reconstruction, database_path, image_path, output_path, **kwargs):
             calls['triangulate'].append(dict(kwargs, database_path=database_path, output_path=output_path))
             return reconstruction
 
         options = lambda: SimpleNamespace()
-        p = SimpleNamespace(estimate_sim3d=estimate, triangulate_points=triangulate,
-            bundle_adjustment=lambda reconstruction, options: calls['ba'].append(options),
+        p = SimpleNamespace(Sim3d=lambda matrix: SimpleNamespace(m=np.asarray(matrix, dtype=float)),
+            triangulate_points=triangulate, bundle_adjustment=adjust,
             IncrementalPipelineOptions=options, BundleAdjustmentOptions=options,
             Image=lambda name, points2D, camera_id, image_id: FakeImage(name, image_id, None, list(points2D), camera_id))
         return p, calls
@@ -164,11 +167,45 @@ class MergeSharedModelsTests(unittest.TestCase):
         self.assertEqual(report['kept_separate'][0]['reason'], 'center_residual')
         self.assertEqual(calls['triangulate'], [])
 
-    def test_sim3_failure_stays_separate(self):
-        p, _ = self.fake(sim_fails=True)
-        result, report = self.merge({1: model(names(0, 20)), 2: model(names(10, 24))}, p)
+    def test_collinear_shared_centres_stay_separate(self):
+        p, calls = self.fake()
+        result, report = self.merge({1: model(names(0, 20), line=True), 2: model(names(10, 24), line=True)}, p)
         self.assertEqual(sorted(result), [1, 2])
         self.assertEqual(report['kept_separate'][0]['reason'], 'sim3_failed')
+        self.assertEqual(calls['triangulate'], [])
+
+    def test_coincident_shared_centres_stay_separate(self):
+        p, _ = self.fake()
+        b = model(names(10, 24))
+        for image in b.images.values():
+            image.center = np.array([3.0, 3.0, 3.0]) + image.image_id * 1e-9
+        result, report = self.merge({1: model(names(0, 20)), 2: b}, p)
+        self.assertEqual(sorted(result), [1, 2])
+        self.assertEqual(report['kept_separate'][0]['reason'], 'sim3_failed')
+
+    def test_rejected_model_keeps_its_own_coordinates(self):
+        p, _ = self.fake()
+        b = model(names(10, 24), scramble=True)
+        before = {i: image.center.copy() for i, image in b.images.items()}
+        result, _ = self.merge({1: model(names(0, 20)), 2: b}, p)
+        for i, image in result[2].images.items():
+            np.testing.assert_allclose(image.center, before[i])
+
+    def test_rotated_shared_poses_stay_separate(self):
+        p, _ = self.fake()
+        b = model(names(10, 24))
+        turn = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1.0]])
+        for image in b.images.values():
+            image.cam_from_world = lambda c=image.center.copy(): SimpleNamespace(
+                matrix=lambda: np.column_stack([turn, -turn @ c]))
+        result, report = self.merge({1: model(names(0, 20)), 2: b}, p)
+        self.assertEqual(sorted(result), [1, 2])
+        self.assertEqual(report['kept_separate'][0]['reason'], 'orientation_residual')
+
+    def test_merge_worse_than_inputs_fails(self):
+        p, _ = self.fake(error_after=2.0)
+        with self.assertRaisesRegex(ValueError, 'reprojection error'):
+            self.merge({1: model(names(0, 10)), 2: model(names(4, 12), offset=(5, 0, 0))}, p)
 
     def test_single_model_is_untouched(self):
         p, calls = self.fake()

@@ -6,18 +6,46 @@ poses, then all points are re-triangulated from the database and bundle-adjusted
 """
 import numpy as np
 
-# Same values as the S06G shared-camera alignment gate.
+from .alignment import _residuals, fit_similarity
+
+# Same gate as S06G (alignment.evaluate_edge): conditioning, positive scale, residuals
+# relative to the shared target trajectory extent, centre <= 2 %, orientation <= 3 deg.
 MIN_SHARED_IMAGES = 6
 MAX_CENTER_RELATIVE = 0.02
+MAX_ORIENTATION_DEGREES = 3.0
+# A merge whose global BA error exceeds the worst input model by this factor fails the attempt.
+MAX_ERROR_GROWTH = 1.5
 
 
-def _centres(model, ids):
-    return np.array([model.images[i].projection_center() for i in ids], dtype=float)
+def _poses(model, ids):
+    """OpenCV camera-to-world 4x4 poses from COLMAP cam_from_world."""
+    poses = []
+    for i in ids:
+        cam = np.asarray(model.images[i].cam_from_world().matrix(), dtype=float)
+        pose = np.eye(4)
+        pose[:3, :3] = cam[:, :3].T
+        pose[:3, 3] = -cam[:, :3].T @ cam[:, 3]
+        poses.append(pose)
+    return np.array(poses)
 
 
-def _extent(model):
-    centres = _centres(model, model.reg_image_ids())
-    return float(np.linalg.norm(centres.max(axis=0) - centres.min(axis=0)))
+def _gate(source, target):
+    """Return (4x4 source-to-target similarity, None) or (None, rejection row fields)."""
+    try:
+        matrix = fit_similarity(source[:, :3, 3], target[:, :3, 3])
+        extent = float(np.linalg.norm(np.ptp(target[:, :3, 3], axis=0)))
+        if extent <= 1e-12:
+            raise ValueError('No shared trajectory extent')
+        residuals = _residuals(source, target, matrix, extent)
+    except (ValueError, np.linalg.LinAlgError) as exc:
+        return None, {'reason': 'sim3_failed', 'detail': str(exc)}
+    if not np.isfinite(list(residuals.values())).all():
+        return None, {'reason': 'sim3_failed', 'detail': 'Non-finite residuals'}
+    if residuals['center_max_relative'] > MAX_CENTER_RELATIVE:
+        return None, {'reason': 'center_residual', **residuals}
+    if residuals['orientation_max_degrees'] > MAX_ORIENTATION_DEGREES:
+        return None, {'reason': 'orientation_residual', **residuals}
+    return matrix, residuals
 
 
 def _absorb(p, merged, source):
@@ -40,7 +68,8 @@ def _absorb(p, merged, source):
 def merge_shared_models(p, models, database, images, output, threads, frozen_intrinsics):
     """Return (models, report); the merged model keeps the root's model_id and absorbed ids are removed."""
     report = {'merged': False, 'root_model_id': None, 'absorbed': [], 'kept_separate': [],
-              'thresholds': {'min_shared_images': MIN_SHARED_IMAGES, 'center_max_relative': MAX_CENTER_RELATIVE},
+              'thresholds': {'min_shared_images': MIN_SHARED_IMAGES, 'center_max_relative': MAX_CENTER_RELATIVE,
+                             'orientation_max_degrees': MAX_ORIENTATION_DEGREES, 'error_growth_max': MAX_ERROR_GROWTH},
               'reprojection_error_px': {'before': {int(k): float(m.compute_mean_reprojection_error())
                                                    for k, m in models.items()}, 'after': None},
               'registered_images': None, 'points3D': None}
@@ -59,21 +88,14 @@ def merge_shared_models(p, models, database, images, output, threads, frozen_int
             break
         pending.remove(best)
         source = models[best]
-        target = _centres(merged, [a for a, _ in common])
-        sim = p.estimate_sim3d(_centres(source, [b for _, b in common]), target)
-        if sim is None:
-            report['kept_separate'].append({'model_id': int(best), 'reason': 'sim3_failed', 'shared_images': len(common)})
+        matrix, evidence = _gate(_poses(source, [b for _, b in common]), _poses(merged, [a for a, _ in common]))
+        if matrix is None:
+            # The rejected model is never transformed, so it is exported in its own local frame.
+            report['kept_separate'].append({'model_id': int(best), 'shared_images': len(common), **evidence})
             continue
-        source.transform(sim)
-        residual = float(np.linalg.norm(_centres(source, [b for _, b in common]) - target, axis=1).max())
-        relative = residual / max(_extent(merged), 1e-12)
-        if relative > MAX_CENTER_RELATIVE:
-            # ponytail: transformed source is discarded, never exported; re-load from disk if it must be reused.
-            report['kept_separate'].append({'model_id': int(best), 'reason': 'center_residual',
-                                            'shared_images': len(common), 'center_residual_max_relative': relative})
-            continue
+        source.transform(p.Sim3d(matrix[:3, :4]))
         report['absorbed'].append({'model_id': int(best), 'shared_images': len(common),
-                                   'scale': float(np.ravel(sim.scale)[0]), 'center_residual_max_relative': relative,
+                                   'scale': float(np.cbrt(np.linalg.det(matrix[:3, :3]))), **evidence,
                                    'added_images': _absorb(p, merged, source)})
     if not report['absorbed']:
         return models, report
@@ -87,7 +109,12 @@ def merge_shared_models(p, models, database, images, output, threads, frozen_int
                                   refine_intrinsics=False)
     p.bundle_adjustment(result, ba)
     report.update(merged=True, registered_images=int(result.num_reg_images()), points3D=int(result.num_points3D()))
-    report['reprojection_error_px']['after'] = float(result.compute_mean_reprojection_error())
+    after = float(result.compute_mean_reprojection_error())
+    report['reprojection_error_px']['after'] = after
+    worst = max(report['reprojection_error_px']['before'].values())
+    if not np.isfinite(after) or after > MAX_ERROR_GROWTH * worst:
+        raise ValueError(f'Merged model reprojection error {after:.3f} px exceeds '
+                         f'{MAX_ERROR_GROWTH}x the worst input model ({worst:.3f} px)')
     absorbed = {row['model_id'] for row in report['absorbed']}
     out = {k: m for k, m in models.items() if int(k) not in absorbed}
     out[root_id] = result
