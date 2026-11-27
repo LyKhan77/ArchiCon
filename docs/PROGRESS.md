@@ -39,6 +39,7 @@ The causes:
 - Browser QA passed: offline, 1 component, no mobile overflow.
 - Delivery is `end_product/workshop-e3-merge/v001`; review is pending.
 - People who walk through the frames at 0:24–0:46 may leave ghost surfaces in the TSDF.
+- User check of the tour: the room is connected as one, it is tidier than `workshop-e3`, and no ghost surfaces from the people are visible.
 
 ## E3: merged camera models on `lantai3-pt1` and `lantai2-pt1` — 26 November 2026
 
