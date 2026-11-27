@@ -33,6 +33,13 @@ The causes:
   - Pairs 4–6 show a person present in one frame and gone in the other.
   - In pair 7 the two viewpoints are far apart but face the same left corner.
 
+**Job `workshop-e3-merge`** (27 November 2026) reuses audit `workshop-e3_1a7a31b7_S02_audit_693463aa_A001` and camera `workshop-e3_E3_camera_A001`, then runs DA3 depth on GPU 1, TSDF, tour and packaging. The input is `raw_videos/workshop.MOV`, which has the same SHA-256 as the UI upload; the UI upload path does not exist locally, so the first launch stopped with `Input video missing` before any processing.
+
+- S06G reports one component (`main`), 0 edges and no fallback components: the tour has a single world.
+- Browser QA passed: offline, 1 component, no mobile overflow.
+- Delivery is `end_product/workshop-e3-merge/v001`; review is pending.
+- People who walk through the frames at 0:24–0:46 may leave ghost surfaces in the TSDF.
+
 ## E3: merged camera models on `lantai3-pt1` and `lantai2-pt1` — 26 November 2026
 
 **Why.** The `lantai3-pt1-e2` tour looked noisy. S06G concatenates the component meshes without duplicate removal, and these components overlap heavily:
