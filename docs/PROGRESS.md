@@ -67,6 +67,7 @@ The seed database SHAs are unchanged.
 | `lantai2-pt1_E3_camera_A001` | 1 large model (362 frames) plus 1 rejected 2-frame model | not needed | 1 component, 6.9–148.1 s | 0.76 / 2.54 |
 
 - In `lantai3-pt1`, the frames at 34.99–36.76 s are no longer registered compared with E2. This is around the old overexposed 37 s split.
+- Both camera runs predate the gate fix (`4d98563`). On 27 November 2026 the fixed gate was re-evaluated on the saved `lantai3-pt1` mapping models `sparse/0` and `sparse/1`, on CPU and read-only. It accepts them: centre max 2.7e-4 relative and orientation max 0.08°, against limits of 0.02 and 3°. The merged error of 0.94 px is within 1.5 × 0.91 px. `lantai2-pt1` had no merge. Neither result changes, so no rerun is needed.
 
 **Jobs `lantai3-pt1-e3` and `lantai2-pt1-e3`** reuse their baseline audits and the E3 cameras. DA3 depth ran on the authorized GPU only, one job after the other.
 
