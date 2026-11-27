@@ -332,6 +332,29 @@ p.write_text(json.dumps({'execution_status':'completed','review_status':'pending
         uploaded=json.loads(body)['path']
         self.assertEqual(request('GET','/api/video?path='+uploaded)[1],b'upload bytes')
 
+    def test_http_lan_mode_requires_access_link(self):
+        server=make_server(self.service,port=0,lan_hosts=['192.0.2.10'],access_key='k3y')
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        self.addCleanup(server.server_close);self.addCleanup(server.shutdown)
+        self.assertEqual(server.server_address[0],'0.0.0.0')
+        lan=f'192.0.2.10:{server.server_port}'
+        def request(path,headers):
+            c=http.client.HTTPConnection('127.0.0.1',server.server_port,timeout=5)
+            c.request('GET',path,headers=headers);r=c.getresponse();r.read();out=r.status,dict(r.getheaders());c.close();return out
+        self.assertEqual(request('/api/config',{'Host':lan})[0],403)
+        self.assertEqual(request('/api/config',{'Host':f'127.0.0.1:{server.server_port}'})[0],403)
+        self.assertEqual(request('/?access=wrong',{'Host':lan})[0],403)
+        self.assertEqual(request('/api/config',{'Host':'attacker.invalid','Cookie':'archicon_access=k3y'})[0],403)
+        status,h=request('/?access=k3y',{'Host':lan})
+        self.assertEqual((status,h['Location']),(303,'/'))
+        self.assertIn('archicon_access=k3y',h['Set-Cookie']);self.assertIn('HttpOnly',h['Set-Cookie'])
+        self.assertEqual(request('/api/config',{'Host':lan,'Cookie':'archicon_access=k3y'})[0],200)
+        self.assertEqual(request('/api/config',{'Host':lan,'Cookie':'archicon_access=nope'})[0],403)
+
+    def test_http_default_binds_loopback(self):
+        server=make_server(self.service,port=0);self.addCleanup(server.server_close)
+        self.assertEqual(server.server_address[0],'127.0.0.1')
+
     def test_http_manual_review_endpoint_requires_token_and_reject_reason(self):
         self.review_job();server=make_server(self.service,port=0);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
         self.addCleanup(server.server_close);self.addCleanup(server.shutdown)

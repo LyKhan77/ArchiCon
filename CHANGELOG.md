@@ -4,6 +4,10 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 
 ## [Unreleased]
 
+### Dashboard LAN access — 2026-11-27
+
+- `scripts/start_app.sh --lan` (or `serve_dashboard.py --lan`) also serves the dashboard on the machine's LAN address so another device can open it. A random access key is made at each start; the printed link sets an `HttpOnly`, `SameSite=Strict` cookie, and every request without it gets 403. The Host allowlist adds only the detected LAN address. The default stays loopback-only.
+
 ### Camera model merge (E3) — 2026-11-26
 
 - `scripts/reconstruct_full_cameras.py --merge-shared-models` merges camera models that share at least 6 registered frames into the largest model, using a Sim(3) fitted on the shared camera centres. It applies the same gate as S06G: conditioned centres, a positive scale, centre residual at most 0.02 × the shared trajectory extent, and orientation within 3°. A rejected model keeps its own coordinates. The attempt fails if the error after BA exceeds 1.5× the worst input model. It then re-triangulates from the database and runs one global bundle adjustment, with intrinsics frozen when they are fixed.

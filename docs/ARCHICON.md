@@ -14,6 +14,14 @@ rtk proxy .venv/bin/python scripts/serve_dashboard.py
 
 Buka http://127.0.0.1:8765. Gunakan `--port 8766` jika port default dipakai aplikasi lain. Backend hanya mendengarkan localhost. Satu proses backend untuk workspace ini; semua tab browser memakai backend tersebut.
 
+Akses dari device lain di jaringan yang sama (demo):
+
+```bash
+scripts/start_app.sh --lan
+```
+
+Terminal mencetak link `http://<IP-LAN>:8765/?access=<kunci>`. Kunci acak dibuat setiap start. Device yang membuka link mendapat cookie `HttpOnly`; request tanpa cookie ditolak (403), termasuk dari laptop sendiri. Bagikan link hanya ke device tepercaya: koneksi HTTP biasa, jadi jangan dipakai di WiFi publik. Siapa pun yang memegang link bisa melihat interior dan menjalankan job. Tutup server (Ctrl+C) untuk mencabut akses. macOS dapat meminta izin firewall untuk Python pada start pertama.
+
 1. Pilih video dari perangkat atau pilih video yang sudah ada di raw_videos. Preview bergantung dukungan codec browser; pipeline tetap membaca video menggunakan decoder server.
 2. Isi ID rekonstruksi baru: maksimal32karakter huruf/angka/underscore/hyphen. ID lama tidak ditimpa. Pilih scope `Full traversal`, `Single room`, atau `Connected area`; scope selain full traversal meminta nama area dan menerima timestamp opsional. Upload dibatasi20GiB dan ditulis bertahap ke raw_videos/uploads/UPLOAD/source.EXT; hanya upload lengkap yang muncul sebagai input.
 3. Klik Mulai rekonstruksi. Job baru selalu fresh, tanpa reuse-config video acuan. Controller melakukan registrasi/checksum, sync kode/video, menjalankan worker server, mengambil artefak, membangun HTML dan menjalankan browser QA.
@@ -34,7 +42,8 @@ Komputasi selesai berbeda dari kualitas diterima. Pada Tab Hasil akhir, sesi rev
 ## Implementasi
 
 - web/dashboard/: halaman, CSS, JS, font dan lisensi lokal.
-- scripts/serve_dashboard.py: serverHTTP localhost.
+- scripts/serve_dashboard.py: serverHTTP localhost; `--lan` menambah alamat LAN di balik link akses.
+- scripts/start_app.sh: pembungkus start dari root proyek.
 - scripts/dashboard_controller.py: wrapper resume dengan kernel lock yang diwariskan.
 - src/room_reconstruction/dashboard_service.py: upload streaming, registrasi/controller, file publik dan ZIP.
 - src/room_reconstruction/dashboard_http.py: HTTP/API, byte-range video, pemeriksaan Host/origin/token.
