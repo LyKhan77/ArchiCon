@@ -1,0 +1,10 @@
+# Copy to outputs/demo/config.yaml (git-ignored) and edit the split spans.
+# split: seconds of the source video shown in the split view; speed > 1 plays faster.
+schema_version: 1
+jobs:
+  - job_id: lantai2-pt1-e3
+    video: raw_videos/lantai2_B_part3.MOV
+    split: {start: 20.0, end: 45.0, speed: 1.0}
+  - job_id: workshop-e3-merge
+    video: raw_videos/workshop.MOV
+    split: {start: 5.0, end: 30.0, speed: 1.0}
