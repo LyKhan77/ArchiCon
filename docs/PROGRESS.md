@@ -4,6 +4,22 @@
 
 Atas persetujuan pengguna, folder job, produk `end_product` dan run eksperimen lepas berikut dihapus dari lokal dan server: 16 job lama Oktober (lantai2_part4, lantai3_adaptive, aligned, dense, global, part1, part2_1023, longseq_baseline, stationary-test, workshop_1028), `lantai3-videopanjang-v2`, E1 `A001`, E2 `A001`, serta run `*_l3p2_*`, `bench_*` dan `*_glass*`. Yang disimpan: `lantai3-videopanjang`, `lantai3-videopanjang-v3`, `workshop-lantai3-pt1`, E1 `A002`, `outputs/archive`, `end_product/part1`, `part2` dan cache layout. Bagian riwayat di bawah tetap menjadi catatan, tetapi file bukti run yang dihapus tidak tersedia lagi.
 
+## First UI job with the automatic loop check — 30 November 2026
+
+**Job `lantai3-pt1-loop`** was started by the user from the dashboard on `raw_videos/lantai3_part1.MOV`, with `processing.continuity.enabled: true`.
+
+- The baseline S03 gave 4 accepted areas, 280 frames, so `S03_continuity` ran on CPU: seeded E3 flags, about 4 min.
+- The merge did not happen. The 20 shared frames were kept separate with `sim3_failed`: "Camera centers are collinear or too poorly conditioned". The continuity run has 2 areas: 209 + 78 frames, 267 in total.
+- `S03L_loop_pairs` found 8 pairs, 0:07–0:30 ↔ 1:49–1:50, with 9–29 shared points, 13–44° and 21–29 median steps.
+- The worker stopped at `awaiting_loop_check`. GPU 1 stayed idle (2 MiB).
+- **Bug found in this run and fixed (`999fc10`).** The area count used `select_components(job_dir=None)`, which drops a component whose trajectory has extreme outliers. The first card therefore showed 78 frames / 1 area. `accepted_areas()` now drops the outlier frames instead. After a CPU-only resume, the card showed baseline 280 frames / 4 areas → 267 / 2, lost 0:05, 0:35–0:37 and 1:43–1:44. The continuity run was reused from cache; only the pairs run re-ran (`A002`).
+- The user approved in the dashboard. The decision file was bound to `A002` and its SHA, and the server state became `decided / approved`. Depth ran on GPU 1 only.
+- **Result:**
+  - S06G `aligned_partial` joined both areas, so the tour has one `architecture` world: 267 cameras over 6.5–131.0 s.
+  - Browser QA passed: offline, 1 component.
+  - Delivery is `end_product/lantai3-pt1-loop/v001`. Review is pending.
+  - The S06G mesh is a concatenation of two TSDFs, so duplicate surfaces like those in `lantai3-pt1-e2` may appear.
+
 ## Workshop: UI baseline and E3 camera run — 26 November 2026
 
 **Job `workshop-e3`** was started by the user from the UI. It is a baseline run: sequential matching with overlap 32, no loop detection, no merge. The recording is a 69 s loop around one workshop room, sampled at 167 frames.
