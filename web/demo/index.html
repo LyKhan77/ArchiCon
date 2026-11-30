@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="dark">
+  <title>ArchiCon / Video demo</title>
+  <style>/*__STYLE__*/</style>
+</head>
+<body>
+  <main id="stage" aria-live="off">
+    <section id="intro" class="scene">
+      <div class="brand"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="m4 22 10-17 10 17M8 16h12M14 5v17"/></svg><span>ArchiCon</span></div>
+      <p id="intro-line" class="headline"></p>
+    </section>
+    <section id="steps" class="scene">
+      <div class="card" id="step-01"><span class="index">01</span><h2>Input video</h2><dl id="input-facts"></dl></div>
+      <div class="card" id="step-02"><span class="index">02</span><h2>Progres</h2><ol id="progress-list"></ol></div>
+    </section>
+    <section id="pipeline" class="scene">
+      <header><span class="eyebrow">Proses rekonstruksi</span><h2 id="pipeline-title"></h2></header>
+      <ol id="stack"></ol>
+      <div id="stage-detail"><p id="stage-explain"></p><p id="stage-facts"></p><p id="stage-note"></p></div>
+    </section>
+    <section id="outputs" class="scene">
+      <header><span class="eyebrow">Hasil akhir</span><h2 id="outputs-title"></h2></header>
+      <div id="output-groups"></div>
+    </section>
+    <section id="split" class="scene">
+      <div id="video-pane" class="pane"><span class="pane-label">Video sumber</span></div>
+      <div id="model-pane" class="pane"><span class="pane-label">Rekonstruksi 3D</span><span id="gap-label" hidden></span></div>
+      <div id="split-meta"><span id="split-title"></span><span id="split-clock"></span><span id="split-speed"></span></div>
+    </section>
+    <section id="outro" class="scene">
+      <div class="brand"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="m4 22 10-17 10 17M8 16h12M14 5v17"/></svg><span>ArchiCon</span></div>
+      <p class="headline">Video ruangan → model 3D · denah draft · tour HTML offline</p>
+    </section>
+    <div id="replay" hidden>Replay dari job selesai</div>
+  </main>
+  <script id="demo-data" type="application/json">/*__DATA__*/</script>
+  <script>/*__BUNDLE__*/</script>
+</body>
+</html>

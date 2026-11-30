@@ -84,7 +84,7 @@ class DemoDataTests(unittest.TestCase):
 
     def test_facts_summary(self):
         facts = self.facts()
-        self.assertEqual((facts['frames'], facts['coverage']), (4, dict(attempted=4, processed=3)))
+        self.assertEqual((facts['frames'], facts['coverage'], facts['areas']), (4, dict(attempted=4, processed=3), 1))
         self.assertEqual(facts['outputs'], ['mesh/main.glb', 'denah/main.svg', 'room_tour/index.html'])
         self.assertTrue(facts['mesh'].endswith('main-viewer.glb')); self.assertEqual(facts['video_duration'], 2.0)
 

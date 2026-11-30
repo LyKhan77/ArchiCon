@@ -84,7 +84,8 @@ def job_facts(root: Path, job: dict, logs_dir: Path | None) -> dict:
     manifest = json.loads((resolve_run_dir(root, bundle['audit_run']) / 'frame_manifest.json').read_text())
     times = {f['frame_id']: float(f['timestamp_seconds']) for f in manifest['frames']}
     tour = resolve_run_dir(root, bundle['tour_run'])
-    component = json.loads((tour / 'tour-data.json').read_text())['components'][0]
+    components = json.loads((tour / 'tour-data.json').read_text())['components']
+    component = components[0]
     cameras = [dict(t=times[c['frame_id']], position=[float(v) for v in c['position']],
                     quaternion=_quaternion(c['matrix']), fov=float(c['vertical_fov_degrees']))
                for c in component['cameras']]
@@ -100,7 +101,7 @@ def job_facts(root: Path, job: dict, logs_dir: Path | None) -> dict:
         stages.append(dict(name=name, run_id=run_id, reused=reused, note=note, seconds=_seconds(root, run_id, logs_dir)))
     delivery = json.loads(workspace_path(root, f'end_product/{job_id}/v001/manifest.json').read_text())
     return dict(job_id=job_id, video=str(video.relative_to(root)), video_duration=duration, frames=len(manifest['frames']),
-                coverage=dict(attempted=bundle['coverage']['attempted'], processed=bundle['coverage']['processed']),
+                coverage=dict(attempted=bundle['coverage']['attempted'], processed=bundle['coverage']['processed']), areas=len(components),
                 cameras=cameras, mesh=str(mesh.relative_to(root)), outputs=[a['file'] for a in delivery['artifacts']],
                 stages=stages, split=dict(split))
 
