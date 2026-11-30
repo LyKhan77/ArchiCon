@@ -13,12 +13,12 @@ from room_reconstruction.pipeline_layout import resolve_run_dir
 
 
 def areas(camera):
-    """frame_id -> area id for the accepted, non-redundant components, plus their component dirs."""
-    from room_reconstruction.pipeline_steps import select_components
-    selected, _ = select_components(ROOT, camera, json.loads((camera / 'report.json').read_text()), job_dir=None)
+    """frame_id -> area id over accepted areas (same selection as the continuity trigger), plus the areas."""
+    from room_reconstruction.pipeline_continuity import accepted_areas
+    selected = accepted_areas(ROOT, camera)
     owner, frames = {}, {}
     for row in selected:
-        for frame in row['inputs']['frames']:
+        for frame in row['frames']:
             owner.setdefault(frame['frame_id'], row['id'])
             frames[frame['frame_id']] = frame
     return owner, selected, frames
@@ -45,7 +45,7 @@ def main(argv=None):
         pairs = []
         for row in selected:
             component = ROOT / row['camera_component']
-            names = {f['image_name']: f['frame_id'] for f in row['inputs']['frames']}
+            names = {f['image_name']: f['frame_id'] for f in row['frames']}
             model = pycolmap.Reconstruction(str(component / 'primary'))
             points = {}
             for image in model.images.values():

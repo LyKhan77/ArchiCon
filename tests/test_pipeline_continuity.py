@@ -31,7 +31,7 @@ class ChooseCameraTests(unittest.TestCase):
         self.pairs = [dict(a=dict(frame_id='f0', t=0.0), b=dict(frame_id='f9', t=30.0), shared=40)]
         self.fail_continuity = None
         self.runner = Mock(); self.runner.run.side_effect = self.execute
-        self.areas = patch('room_reconstruction.pipeline_steps.select_components', return_value=([{}, {}], []))
+        self.areas = patch.object(continuity, 'accepted_areas', return_value=[{}, {}])
         self.areas.start(); self.addCleanup(self.areas.stop)
         valid = patch('room_reconstruction.pipeline_steps._validate_camera'); valid.start(); self.addCleanup(valid.stop)
 
@@ -61,7 +61,7 @@ class ChooseCameraTests(unittest.TestCase):
         return [c.args[0] for c in self.runner.run.call_args_list]
 
     def test_single_area_baseline_skips_continuity(self):
-        with patch('room_reconstruction.pipeline_steps.select_components', return_value=([{}], [])):
+        with patch.object(continuity, 'accepted_areas', return_value=[{}]):
             self.assertEqual(self.choose(), self.camera)
         self.assertEqual(self.stages(), [])
 
@@ -239,3 +239,28 @@ class DecisionAndControllerTests(unittest.TestCase):
         write(self.directory / 'job.json', self.job)
         self.assertEqual(pipeline_cli.main(self.root, ['loop-check', '--job-id', 'job', '--decision', 'rejected']), 0)
         self.assertEqual(json.loads((self.directory / continuity.DECISION_FILE).read_text())['decision'], 'rejected')
+
+
+class AcceptedAreasTests(unittest.TestCase):
+    def make(self, root, comps):
+        camera = root / 'outputs/cam'
+        rows = []
+        for name, (accepted, frames) in comps.items():
+            write(camera / 'components' / name / 'undistorted/cameras.json', dict(frames=[
+                dict(frame_id=fid, image_name=fid + '.jpg', timestamp_seconds=float(i), c2w=[[1, 0, 0, x], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]])
+                for i, (fid, x) in enumerate(frames)]))
+            rows.append(dict(component_id=name, path=f'components/{name}', accepted=accepted))
+        write(camera / 'report.json', dict(components=rows))
+        return camera
+
+    def test_component_with_trajectory_outlier_still_counts(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            big = [(f'f{i}', float(i)) for i in range(8)] + [('far', 10000.0)]
+            camera = self.make(root, dict(component_000=(True, big), component_001=(True, [('g0', 0), ('g1', 1), ('g2', 2)]),
+                                          component_002=(False, [('h0', 0), ('h1', 1), ('h2', 2)]),
+                                          component_003=(True, [('f1', 1), ('f2', 2), ('f3', 3)])))
+            areas = continuity.accepted_areas(root, camera)
+            self.assertEqual([a['id'] for a in areas], ['main', 'component_001'])
+            self.assertEqual([f['frame_id'] for f in areas[0]['frames']], [f'f{i}' for i in range(8)])
+            self.assertEqual(areas[0]['camera_component'], 'outputs/cam/components/component_000')

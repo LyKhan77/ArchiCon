@@ -21,6 +21,36 @@ def _state(job_dir, status, **values):
     atomic_json(Path(job_dir) / STATE_FILE, dict(status=status, **values))
 
 
+def accepted_areas(root, camera):
+    """Accepted, non-redundant camera areas with their registered frames, as run_server would select them.
+
+    Extreme trajectory outliers are dropped from the frame list instead of quarantined: this only
+    counts areas and reads poses, it never feeds depth. Ids follow select_components (main, component_NNN).
+    """
+    from .full_take import trajectory_outliers
+    root, camera = Path(root).resolve(), Path(camera).resolve()
+    report = json.loads((camera / 'report.json').read_text())
+    candidates = []
+    for row in report.get('components', []):
+        directory = (camera / row['path']).resolve()
+        if row.get('accepted') is not True or not directory.is_relative_to(camera):
+            continue
+        frames = json.loads((directory / 'undistorted/cameras.json').read_text())['frames']
+        excluded = {r['frame_id'] for r in trajectory_outliers(frames)}
+        frames = sorted((f for f in frames if f['frame_id'] not in excluded), key=lambda f: (f['timestamp_seconds'], f['frame_id']))
+        candidates.append((str(directory.relative_to(root)), frames))
+    candidates.sort(key=lambda item: (-len(item[1]), item[0]))
+    used, areas = set(), []
+    for relative, frames in candidates:
+        ids = {f['frame_id'] for f in frames}
+        if ids <= used:
+            continue
+        index = len(areas)
+        areas.append(dict(id='main' if index == 0 else f'component_{index:03d}', camera_component=relative, frames=frames))
+        used |= ids
+    return areas
+
+
 def continuity_params(audit, camera, config, settings):
     return dict(audit_run=audit.name, config=config, threads=4, matching='sequential',
                 overlap=settings.get('overlap', 32), quadratic_overlap=True, loop_detection=True,
@@ -32,13 +62,12 @@ def continuity_params(audit, camera, config, settings):
 
 def choose_camera(root, job_dir, job, audit, camera, runner, common, config):
     """Return the camera run depth should use, or raise AwaitingLoopCheck until the user decides."""
-    from .pipeline_steps import _json, _validate_camera, select_components, stage_command
+    from .pipeline_steps import _json, _validate_camera, stage_command
     root, job_dir = Path(root).resolve(), Path(job_dir).resolve()
     settings = (job.get('processing') or {}).get('continuity') or {}
     if settings.get('enabled') is not True:
         return camera
-    selected, _ = select_components(root, camera, _json(camera / 'report.json'), job_dir=None)
-    if len(selected) <= 1:
+    if len(accepted_areas(root, camera)) <= 1:
         return camera
     base = dict(baseline_run=camera.name)
     try:
