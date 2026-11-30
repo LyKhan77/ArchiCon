@@ -147,6 +147,7 @@ src/room_reconstruction/output_archive.py
 tests/test_output_archive.py
 tests/test_tour_build.py
 scripts/serve_dashboard.py
+scripts/start_app.sh
 scripts/dashboard_controller.py
 src/room_reconstruction/dashboard_service.py
 src/room_reconstruction/dashboard_http.py

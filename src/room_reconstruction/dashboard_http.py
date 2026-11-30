@@ -1,4 +1,4 @@
-"""Loopback HTTP adapter (optional LAN mode behind an access cookie); streamed files, same-origin mutations."""
+"""Loopback HTTP adapter (optional LAN mode, Host allowlist only); streamed files, same-origin mutations."""
 from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -12,8 +12,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from .dashboard_service import BusyError
 
 
-def make_server(service, *, port=8765, lan_hosts=(), access_key=None):
-    if lan_hosts and not access_key:raise ValueError('LAN mode requires an access key')
+def make_server(service, *, port=8765, lan_hosts=()):
     class Handler(BaseHTTPRequestHandler):
         protocol_version='HTTP/1.1'
 
@@ -43,19 +42,10 @@ def make_server(service, *, port=8765, lan_hosts=(), access_key=None):
             hosts={f'{name}:{self.server.server_port}' for name in ('127.0.0.1','localhost',*lan_hosts)}
             host=self.headers.get('Host','')
             if host not in hosts:raise PermissionError('Host tidak diizinkan; gunakan alamat localhost ArchiCon')
-            if access_key:
-                cookies=dict(part.strip().split('=',1) for part in self.headers.get('Cookie','').split(';') if '=' in part)
-                if not secrets.compare_digest(cookies.get('archicon_access',''),access_key):
-                    parsed=urlsplit(self.path)
-                    if parsed.path=='/' and secrets.compare_digest(parse_qs(parsed.query).get('access',[''])[0],access_key):
-                        self._headers(303,'text/plain',0,{'Location':'/','Set-Cookie':
-                            f'archicon_access={access_key}; Path=/; HttpOnly; SameSite=Strict'});return False
-                    raise PermissionError('Akses LAN membutuhkan link dari terminal ArchiCon')
             origin=self.headers.get('Origin')
             if origin and origin!='http://'+host:raise PermissionError('Origin tidak diizinkan')
             if mutate and not secrets.compare_digest(self.headers.get('X-ArchiCon-Token',''),service.token):
                 raise PermissionError('Token sesi tidak valid; muat ulang dashboard')
-            return True
 
         def _length(self,limit):
             if self.headers.get('Transfer-Encoding'):raise ValueError('Upload membutuhkan Content-Length')
@@ -99,8 +89,7 @@ def make_server(service, *, port=8765, lan_hosts=(), access_key=None):
                     self.wfile.write(block);remaining-=len(block)
 
         def _dispatch(self):
-            mutate=self.command=='POST'
-            if not self._guard(mutate):return
+            mutate=self.command=='POST';self._guard(mutate)
             parsed=urlsplit(self.path);path=unquote(parsed.path);query=parse_qs(parsed.query)
             def arg(name):
                 values=query.get(name,[])

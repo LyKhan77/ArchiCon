@@ -6,7 +6,7 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 
 ### Dashboard LAN access — 2026-11-27
 
-- `scripts/start_app.sh --lan` (or `serve_dashboard.py --lan`) also serves the dashboard on the machine's LAN address so another device can open it. A random access key is made at each start; the printed link sets an `HttpOnly`, `SameSite=Strict` cookie, and every request without it gets 403. The Host allowlist adds only the detected LAN address. The default stays loopback-only.
+- `scripts/start_app.sh --lan` (or `serve_dashboard.py --lan`) also serves the dashboard on the machine's LAN address, opened directly at `http://<LAN-IP>:<port>` with no login. Anyone on the same network can view interiors and start jobs; the terminal prints this warning at start. The Host allowlist adds only the detected LAN address, and mutations still need the same-origin session token. The default stays loopback-only.
 
 ### Camera model merge (E3) — 2026-11-26
 

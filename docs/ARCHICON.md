@@ -20,7 +20,7 @@ Akses dari device lain di jaringan yang sama (demo):
 scripts/start_app.sh --lan
 ```
 
-Terminal mencetak link `http://<IP-LAN>:8765/?access=<kunci>`. Kunci acak dibuat setiap start. Device yang membuka link mendapat cookie `HttpOnly`; request tanpa cookie ditolak (403), termasuk dari laptop sendiri. Bagikan link hanya ke device tepercaya: koneksi HTTP biasa, jadi jangan dipakai di WiFi publik. Siapa pun yang memegang link bisa melihat interior dan menjalankan job. Tutup server (Ctrl+C) untuk mencabut akses. macOS dapat meminta izin firewall untuk Python pada start pertama.
+Terminal mencetak `http://<IP-LAN>:8765`; buka alamat itu dari device lain. **Tanpa login:** semua device di jaringan yang sama bisa melihat interior, mengunggah video dan menjalankan job. Pakai hanya di jaringan tepercaya, jangan di WiFi publik. Host selain localhost dan IP LAN yang terdeteksi tetap ditolak. Jika IP laptop berubah, start ulang. Tutup server (Ctrl+C) untuk menutup akses. macOS dapat meminta izin firewall untuk Python pada start pertama.
 
 1. Pilih video dari perangkat atau pilih video yang sudah ada di raw_videos. Preview bergantung dukungan codec browser; pipeline tetap membaca video menggunakan decoder server.
 2. Isi ID rekonstruksi baru: maksimal32karakter huruf/angka/underscore/hyphen. ID lama tidak ditimpa. Pilih scope `Full traversal`, `Single room`, atau `Connected area`; scope selain full traversal meminta nama area dan menerima timestamp opsional. Upload dibatasi20GiB dan ditulis bertahap ke raw_videos/uploads/UPLOAD/source.EXT; hanya upload lengkap yang muncul sebagai input.
@@ -42,7 +42,7 @@ Komputasi selesai berbeda dari kualitas diterima. Pada Tab Hasil akhir, sesi rev
 ## Implementasi
 
 - web/dashboard/: halaman, CSS, JS, font dan lisensi lokal.
-- scripts/serve_dashboard.py: serverHTTP localhost; `--lan` menambah alamat LAN di balik link akses.
+- scripts/serve_dashboard.py: serverHTTP localhost; `--lan` menambah alamat LAN, tanpa login.
 - scripts/start_app.sh: pembungkus start dari root proyek.
 - scripts/dashboard_controller.py: wrapper resume dengan kernel lock yang diwariskan.
 - src/room_reconstruction/dashboard_service.py: upload streaming, registrasi/controller, file publik dan ZIP.
