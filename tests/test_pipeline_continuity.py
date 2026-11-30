@@ -121,6 +121,16 @@ class ChooseCameraTests(unittest.TestCase):
         self.assertEqual(self.state()['overlaps'], [['main', 'component_001']])
         self.assertEqual(self.state()['continuity_run'], 'continuity')
 
+    def test_unreadable_continuity_areas_fall_back_to_baseline(self):
+        def areas(root, run):
+            if Path(run).name == 'continuity':
+                raise FileNotFoundError('cameras.json')
+            return self.disjoint
+        with patch.object(continuity, 'accepted_areas', side_effect=areas):
+            self.assertEqual(self.choose(), self.camera)
+        self.assertEqual(self.state()['status'], 'continuity_failed')
+        self.assertIn('FileNotFoundError', self.state()['reason'])
+
     def test_disjoint_areas_still_reach_loop_check(self):
         with self.assertRaises(AwaitingLoopCheck):
             self.choose()

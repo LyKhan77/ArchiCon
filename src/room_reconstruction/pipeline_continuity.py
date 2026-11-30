@@ -81,12 +81,12 @@ def choose_camera(root, job_dir, job, audit, camera, runner, common, config):
         continuity = runner.run('S03_continuity', [audit, root / config, camera], params,
                                 stage_command(root, 'camera', **params), expected=('report.json', 'manifest.json'), **common)
         _validate_camera(root, continuity, audit, job['input_sha256'])
+        overlaps = overlapping_areas(accepted_areas(root, continuity))
     except WaitingResources:
         raise
     except Exception as exc:  # The baseline stays valid; a failed experiment never blocks the job.
         _state(job_dir, 'continuity_failed', reason=f'{type(exc).__name__}: {exc}', **base)
         return camera
-    overlaps = overlapping_areas(accepted_areas(root, continuity))
     if overlaps:  # Unmerged overlapping areas give double surfaces; separate wings may proceed.
         _state(job_dir, 'continuity_overlap_unmerged', overlaps=overlaps, continuity_run=continuity.name, **base)
         return camera
