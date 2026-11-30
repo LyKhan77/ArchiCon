@@ -4,6 +4,13 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 
 ## [Unreleased]
 
+### Continuity run and manual loop check — 2026-11-30
+
+- A job whose baseline camera run has more than one accepted area runs one CPU continuity camera attempt (`S03_continuity`, seeded E3 flags) and a loop-pair evidence stage (`S03L_loop_pairs`: up to 8 pairs at least 20 s apart that join different baseline areas, plus the coverage difference). Enabled by `processing.continuity` in `configs/pipeline.yaml`.
+- When new links exist, the worker stops before depth with `awaiting_loop_check`. The controller fetches the pair list and thumbnails into `qa/loop-check/`. The dashboard shows a **Cek loop** card with `Setujui, lanjut depth` / `Tolak, pakai baseline`, a `(!)` tab-title marker and an opt-in desktop notification. `run_pipeline.py loop-check --decision approved|rejected` records the same decision from the CLI.
+- The decision is written once, bound to the pairs run and its SHA, and synced on resume; cached stages replay. A failed continuity attempt or no new links continues with the baseline cameras. Single-area, legacy and camera-reuse jobs are unchanged.
+- The controller ignores the pre-restart worker status for up to 120 s after starting a worker, so a resume no longer reads its own stale `failed`/`awaiting` state.
+
 ### Demo video from finished jobs — 2026-11-30
 
 - `scripts/render_demo.py` renders a 1920×1080, 30 fps H.264 MP4 (no audio) from finished jobs listed in `outputs/demo/config.yaml` (template `configs/demo-video.example.yaml`). Nothing is recomputed.

@@ -31,6 +31,16 @@ Terminal mencetak `http://<IP-LAN>:8765`; buka alamat itu dari device lain. **Ta
 
 Room tour memakai workspace arsitektur/interior dark mode yang selaras dengan dashboard: thumbnail komponen, kontrol potongan model, canvas 3D, lembar denah terang dan pengukuran draft. Font juga embedded sehingga HTML tetap offline. Untuk job `lantai3_part1_1016_1525`, hasil terbaru adalah v002; refresh halaman jika sebelumnya masih membuka v001. [Panduan kontrol room tour](ROOM_TOUR.md).
 
+## Cek loop (sambung area)
+
+Bila kamera baseline terpecah menjadi beberapa area, job menjalankan satu run kamera "sambung" di CPU. Jika run itu menemukan link loop baru, job berhenti sebelum depth dengan status **Menunggu cek loop**; GPU belum dipakai.
+
+- Tab Progress menampilkan kartu **Cek loop**: selisih coverage (frame/area baseline → sambung, rentang yang hilang) dan ≤8 pasangan thumbnail. Periksa apakah tiap pasangan menunjukkan tempat yang sama; arah sama dengan posisi berbeda tetap dihitung sama.
+- **Setujui, lanjut depth** memakai kamera hasil sambung; **Tolak, pakai baseline** memakai kamera baseline. Klik langsung melanjutkan job. Keputusan tidak dapat diubah; untuk pilihan lain buat job baru.
+- Judul tab mendapat `(!)` selama ada job menunggu. **Aktifkan notifikasi** (sekali) mengizinkan notifikasi desktop browser saat job baru menunggu; tab dashboard harus terbuka.
+- CLI: `rtk proxy .venv/bin/python scripts/run_pipeline.py loop-check --job-id JOB --decision approved|rejected`, lalu `resume`.
+- Matikan dengan `continuity.enabled: false` di `configs/pipeline.yaml`. Job dengan baseline satu area, job lama, dan job `--reuse-config` kamera berjalan seperti sebelumnya.
+
 ## Video demo
 
 MP4 demo dibuat dari job yang sudah selesai; tidak ada stage yang dijalankan ulang dan tidak memakai GPU.
