@@ -20,3 +20,21 @@ test('dashboard exposes the simple global review session contract', async () => 
   assert.match(js, /accepted_partial/);
   assert.match(css, /review-session/);
 });
+
+test('dashboard exposes the loop-check card, decision endpoint and browser notification', async () => {
+  const [html, js, css] = await Promise.all([
+    read('web/dashboard/index.html'),
+    read('web/dashboard/dashboard.js'),
+    read('web/dashboard/dashboard.css'),
+  ]);
+  assert.match(html, /id="loop-check"/);
+  assert.match(html, /Setujui, lanjut depth/);
+  assert.match(html, /Tolak, pakai baseline/);
+  assert.match(html, /Aktifkan notifikasi/);
+  assert.match(js, /\/loop-check/);
+  assert.match(js, /awaiting_loop_check/);
+  assert.match(js, /Menunggu cek loop/);
+  assert.match(js, /Notification\.requestPermission/);
+  assert.match(js, /\(!\) /);
+  assert.match(css, /loop-check/);
+});

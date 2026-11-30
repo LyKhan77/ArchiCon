@@ -79,6 +79,14 @@
           <div class="section-intro status-intro"><div><p class="eyebrow">Status proses</p><h2 id="phase-title">Menyiapkan rekonstruksi</h2></div><div><span id="execution-badge" class="status-label">—</span><button class="button tertiary" id="resume-job" hidden>Lanjutkan proses →</button></div></div>
           <p id="telemetry-note" class="inline-notice" hidden></p>
           <div class="metrics"><div><span>Frame terdaftar</span><strong id="metric-frames">—</strong></div><div><span>Gap kamera</span><strong id="metric-gaps">—</strong></div><div><span id="elapsed-label">Durasi stage</span><strong id="metric-elapsed">—</strong></div><div><span>Review kualitas</span><strong id="metric-review" class="metric-text">Belum dinilai</strong></div></div>
+          <section id="loop-check" class="loop-check" hidden aria-labelledby="loop-check-title">
+            <div class="quality-heading"><div><p class="eyebrow">Sambung area</p><h3 id="loop-check-title">Cek loop</h3><p id="loop-coverage" class="helper"></p></div><div class="quality-actions"><span id="loop-status" class="status-label awaiting_loop_check">Menunggu cek loop</span><button type="button" class="button tertiary" id="loop-notify" hidden>Aktifkan notifikasi</button></div></div>
+            <p class="loop-instruction">Periksa: tiap pasangan menunjukkan tempat yang sama? Arah sama dengan posisi berbeda tetap dihitung sama.</p>
+            <div id="loop-pairs" class="loop-pairs"></div>
+            <div id="loop-actions" class="loop-actions"><button type="button" class="button primary" id="loop-approve">Setujui, lanjut depth</button><button type="button" class="button tertiary" id="loop-reject">Tolak, pakai baseline</button></div>
+            <p id="loop-decided" class="helper" hidden></p>
+            <p class="helper">Setujui: depth memakai kamera hasil sambung. Tolak: depth memakai kamera baseline, sama seperti sebelumnya. Keputusan tidak dapat diubah.</p>
+          </section>
           <section id="capture-quality" class="capture-quality" hidden aria-labelledby="capture-quality-title">
             <div class="quality-heading"><div><h3 id="capture-quality-title">Kualitas Rekaman</h3><p id="quality-score">—</p></div><div class="quality-actions"><span id="quality-status" class="status-label">—</span><a id="quality-download" class="button tertiary" href="#" download>Unduh laporan (HTML) ↓</a></div></div>
             <div id="quality-timeline" class="quality-timeline" role="group" aria-label="Timeline kualitas rekaman"></div>

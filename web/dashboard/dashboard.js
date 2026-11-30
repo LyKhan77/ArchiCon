@@ -1,9 +1,9 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const state={token:null,selected:null,job:null,busy:false,upload:null,submitting:false,file:null,objectURL:null,inputs:[],tab:'input',outputTab:'tour',polling:false};
-const execution={queued:'Menunggu',running:'Sedang diproses',completed:'Komputasi selesai',failed:'Proses terhenti',waiting_resources:'Menunggu resource',unknown:'Status belum tersedia'};
+const execution={queued:'Menunggu',running:'Sedang diproses',completed:'Komputasi selesai',failed:'Proses terhenti',waiting_resources:'Menunggu resource',awaiting_loop_check:'Menunggu cek loop',unknown:'Status belum tersedia'};
 const reviews={pending:'Menunggu review',passed:'Review selesai',needs_capture:'Perlu rekaman tambahan',needs_human_review:'Perlu review manual'};
-const phases={transfer:'Memverifikasi dan mengirim video',processing:'Merekonstruksi ruang',downloading:'Mengambil hasil dari server',packaging:'Menyiapkan denah dan room tour',browser_qa:'Memeriksa HTML di browser',awaiting_review:'Hasil siap untuk review manual',waiting_resources:'Menunggu resource server'};
+const phases={transfer:'Memverifikasi dan mengirim video',processing:'Merekonstruksi ruang',downloading:'Mengambil hasil dari server',packaging:'Menyiapkan denah dan room tour',browser_qa:'Memeriksa HTML di browser',awaiting_review:'Hasil siap untuk review manual',waiting_resources:'Menunggu resource server',awaiting_loop_check:'Menunggu cek loop'};
 const groups=[['audit','Audit video','S02'],['camera','Estimasi kamera','S03'],['depth','Estimasi depth','S05'],['mesh','Fusion dan mesh','S06_'],['render','Render preview','S06R'],['export','Ekspor denah dan viewer','S07']];
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const bytes=n=>n>=1024**3?(n/1024**3).toFixed(2)+' GiB':(n/1024**2).toFixed(1)+' MiB';
@@ -83,6 +83,30 @@ const clock=n=>mmss(Math.round(n));
 const timeRange=(a,b)=>mmss(Math.floor(a))+'–'+mmss(Math.ceil(b));
 const reasonLabels={blur:'Blur',dark:'Terlalu gelap',bright:'Terlalu terang',fast:'Gerakan terlalu cepat',unknown:'Penyebab tidak diketahui'};
 const severityLabels={berat:'Berat',sedang:'Sedang',ringan:'Ringan'};
+function renderLoopCheck(){
+  const job=state.job;const check=job?.loop_check;const box=$('loop-check');
+  const visible=!!check&&(check.status==='awaiting'||!!check.decision);box.hidden=!visible;if(!visible)return;
+  const c=check.coverage||{};const lost=(c.lost||[]).map(r=>timeRange(r.start,r.end)).join(', ');
+  $('loop-coverage').textContent=c.baseline?`Baseline ${c.baseline.frames} frame / ${c.baseline.areas} area → sambung ${c.continuity.frames} frame / ${c.continuity.areas} area`+(lost?` · hilang: ${lost}`:' · tidak ada frame baseline yang hilang'):'';
+  const key=job.job_id+JSON.stringify(check);if(box.dataset.key!==key){box.dataset.key=key;
+    $('loop-pairs').innerHTML=check.pairs.map((p,i)=>`<figure class="loop-pair"><figcaption><strong>${i+1}</strong> ${clock(p.a.t)} ↔ ${clock(p.b.t)}</figcaption><div>${['a','b'].map(s=>p[s].image?`<img src="${artifact(job.job_id,p[s].image)}" alt="Frame ${clock(p[s].t)}" loading="lazy">`:'<span class="quality-thumb-empty" aria-hidden="true"></span>').join('')}</div><small>${Number(p.shared)} titik bersama · sudut ${Math.round(p.angle_degrees)}° · jarak ${Number(p.distance_steps).toFixed(1)} langkah</small></figure>`).join('');}
+  const decided=!!check.decision;$('loop-actions').hidden=decided||check.status!=='awaiting';$('loop-decided').hidden=!decided;
+  $('loop-status').textContent=decided?(check.decision==='approved'?'Disetujui':'Ditolak'):'Menunggu cek loop';
+  if(decided)$('loop-decided').textContent=check.decision==='approved'?'Disetujui: depth memakai kamera hasil sambung.':'Ditolak: depth memakai kamera baseline.';
+  $('loop-notify').hidden=!('Notification' in window)||Notification.permission!=='default';
+}
+async function decideLoop(decision){
+  for(const id of ['loop-approve','loop-reject'])$(id).disabled=true;
+  try{await api('/api/jobs/'+encodeURIComponent(state.selected)+'/loop-check',{method:'POST',body:JSON.stringify({decision})});await poll();}
+  catch(error){notify(error.message);}finally{for(const id of ['loop-approve','loop-reject'])$(id).disabled=false;}
+}
+function alertAwaiting(jobs){
+  const waiting=jobs.filter(j=>j.execution_status==='awaiting_loop_check').map(j=>j.job_id);
+  document.title=(waiting.length?'(!) ':'')+document.title.replace(/^\(!\) /,'');
+  const fresh=waiting.filter(id=>state.awaiting&&!state.awaiting.has(id));
+  if(fresh.length&&'Notification' in window&&Notification.permission==='granted')for(const id of fresh)new Notification('ArchiCon: cek loop',{body:id+' menunggu cek loop'});
+  state.awaiting=new Set(waiting);
+}
 function renderCaptureQuality(){
   const job=state.job;const report=job?.capture_quality;const box=$('capture-quality');
   box.hidden=!report;if(!report){$('quality-video').pause();return;}
@@ -116,7 +140,7 @@ function renderProgress(){
   const status=job.execution_status;const phase=job.phase?.phase;
   const runningStage=job.stages.find(s=>s.status==='running');
   const scopeLabel=job.scope?.kind==='single_room'?'Single room':job.scope?.kind==='connected_area'?'Connected area':'Full traversal';
-  $('phase-title').textContent=status==='completed'?'Hasil siap untuk review manual':status==='failed'?'Proses terhenti':status==='waiting_resources'?'Menunggu resource server':phases[phase]||'Merekonstruksi ruang';
+  $('phase-title').textContent=status==='completed'?'Hasil siap untuk review manual':status==='failed'?'Proses terhenti':status==='waiting_resources'?'Menunggu resource server':status==='awaiting_loop_check'?'Menunggu cek loop sebelum depth':phases[phase]||'Merekonstruksi ruang';
   $('telemetry-note').dataset.scope=scopeLabel+(job.scope?.name?' · '+job.scope.name:'');
   if(runningStage&&phase==='processing')$('phase-title').textContent=groups.find(g=>runningStage.stage.startsWith(g[2]))?.[1]||'Merekonstruksi ruang';
   $('execution-badge').textContent=execution[status]||status;$('execution-badge').className='status-label '+status;
@@ -139,7 +163,7 @@ function renderProgress(){
   const key=JSON.stringify(job.previews);
   if($('live-previews').dataset.key!==key){$('live-previews').dataset.key=key;$('live-previews').innerHTML=job.previews.length?job.previews.map(p=>`<figure class="preview-figure"><a href="${artifact(job.job_id,p.path)}" target="_blank" rel="noopener"><img src="${artifact(job.job_id,p.path)}" alt="${esc(p.label)}" loading="lazy"></a><figcaption>${esc(p.label)}</figcaption></figure>`).join(''):'<p class="muted">Contact sheet dan render muncul setelah stage terkait selesai.</p>';}
   $('process-log').textContent=job.log.trim()||'Belum ada log.';
-  renderCaptureQuality();
+  renderLoopCheck();renderCaptureQuality();
 }
 function outputMode(mode){state.outputTab=mode;$('show-tour').classList.toggle('selected',mode==='tour');$('show-plan').classList.toggle('selected',mode==='plan');$('tour-frame').hidden=mode!=='tour';$('plan-grid').hidden=mode!=='plan';}
 function reviewDecision(){return document.querySelector('input[name="review-decision"]:checked')?.value||'';}
@@ -185,7 +209,7 @@ async function selectJob(jid){
 async function poll(){
   if(state.polling)return;state.polling=true;
   try{
-    const result=await api('/api/jobs');state.busy=result.control.busy;updateRunButton();renderHistory(result.jobs);
+    const result=await api('/api/jobs');state.busy=result.control.busy;updateRunButton();renderHistory(result.jobs);alertAwaiting(result.jobs);
     if(state.selected){
       const requested=state.selected;const job=await api('/api/jobs/'+encodeURIComponent(requested));if(requested!==state.selected)return;state.job=job;
       $('page-title').textContent=job.job_id;$('page-subtitle').textContent=job.title;$('breadcrumb').textContent='Workspace / Rekonstruksi';renderProgress();if(state.tab==='output')renderOutput();
@@ -225,6 +249,8 @@ $('review-form').addEventListener('submit',async event=>{
   catch(error){$('review-validation').textContent=error.message;$('review-validation').hidden=false;}
   finally{state.submitting=false;button.disabled=false;}
 });
+$('loop-approve').addEventListener('click',()=>decideLoop('approved'));$('loop-reject').addEventListener('click',()=>decideLoop('rejected'));
+$('loop-notify').addEventListener('click',async()=>{await Notification.requestPermission();renderLoopCheck();});
 $('quality-timeline').addEventListener('click',seekQuality);$('quality-list').addEventListener('click',seekQuality);
 $('quality-video').addEventListener('error',()=>{$('quality-video-error').hidden=false;});
 $('show-tour').addEventListener('click',()=>outputMode('tour'));$('show-plan').addEventListener('click',()=>outputMode('plan'));
