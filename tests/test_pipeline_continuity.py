@@ -151,3 +151,91 @@ class WorkerAwaitingTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class DecisionAndControllerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.root = root = Path(self.tmp.name).resolve()
+        self.directory = root / 'outputs/jobs/job'; self.directory.mkdir(parents=True)
+        self.job = dict(job_id='job', transport={'mode': 'local'}, delivery_root='end_product', input_video='raw_videos/v.MOV',
+                        local_input_video='raw_videos/v.MOV', input_sha256='x', machine_config='configs/m.yaml')
+        evidence = write(self.directory / 'qa/loop-check/loop-pairs.json', dict(pairs=[{}]))
+        self.state = dict(status='awaiting', pairs_run='pairs_A001', loop_pairs_sha256=sha256_file(evidence))
+        write(self.directory / 'qa/loop-check' / continuity.STATE_FILE, self.state)
+
+    def test_record_decision_binds_pairs_run_and_sha(self):
+        saved = continuity.record_loop_decision(self.root, self.job, 'approved')
+        on_disk = json.loads((self.directory / continuity.DECISION_FILE).read_text())
+        self.assertEqual(saved, on_disk)
+        self.assertEqual((on_disk['decision'], on_disk['pairs_run'], on_disk['loop_pairs_sha256']),
+                         ('approved', 'pairs_A001', self.state['loop_pairs_sha256']))
+
+    def test_second_decision_refused(self):
+        first = continuity.record_loop_decision(self.root, self.job, 'rejected')
+        self.assertEqual(continuity.record_loop_decision(self.root, self.job, 'rejected'), first)
+        with self.assertRaisesRegex(ValueError, 'sudah tersimpan'):
+            continuity.record_loop_decision(self.root, self.job, 'approved')
+
+    def test_decision_requires_awaiting_state_and_valid_value(self):
+        with self.assertRaises(ValueError):
+            continuity.record_loop_decision(self.root, self.job, 'maybe')
+        write(self.directory / 'qa/loop-check' / continuity.STATE_FILE, dict(self.state, status='no_new_links'))
+        with self.assertRaisesRegex(ValueError, 'tidak sedang menunggu'):
+            continuity.record_loop_decision(self.root, self.job, 'approved')
+
+    def test_decision_refused_when_local_evidence_differs(self):
+        write(self.directory / 'qa/loop-check/loop-pairs.json', dict(pairs=[{}, {}]))
+        with self.assertRaisesRegex(ValueError, 'tidak cocok'):
+            continuity.record_loop_decision(self.root, self.job, 'approved')
+
+    def test_prepare_server_syncs_decision_file(self):
+        from room_reconstruction import pipeline_cli
+        video = self.root / 'raw_videos/v.MOV'; video.parent.mkdir(); video.write_bytes(b'v')
+        self.job['input_sha256'] = sha256_file(video)
+        def lists():
+            with patch.object(pipeline_cli, '_sync') as sync, \
+                    patch.object(pipeline_cli, 'remote_call', return_value='{"ready": true, "exists": true}'):
+                pipeline_cli.prepare_server(self.root, self.job)
+            return [c.args[2] for c in sync.call_args_list if len(c.args) > 2]
+        self.assertNotIn('outputs/jobs/job/' + continuity.DECISION_FILE, lists()[0])
+        continuity.record_loop_decision(self.root, self.job, 'approved')
+        self.assertIn('outputs/jobs/job/' + continuity.DECISION_FILE, lists()[0])
+
+    def test_process_server_stops_on_awaiting_loop_check(self):
+        from room_reconstruction import pipeline_cli
+        with patch.object(pipeline_cli, 'prepare_server'), patch.object(pipeline_cli, 'start_worker') as start, \
+                patch.object(pipeline_cli, 'worker_state', side_effect=[{'execution_status': 'running', 'updated_at': '1'},
+                    {'execution_status': 'awaiting_loop_check', 'reason': 'pairs_A001', 'updated_at': '2'}]), \
+                patch.object(pipeline_cli.time, 'sleep'), \
+                patch.object(pipeline_cli, 'fetch_loop_evidence', return_value=self.state) as fetch:
+            with self.assertRaises(AwaitingLoopCheck):
+                pipeline_cli.process_server(self.root, self.job)
+        fetch.assert_called_once(); start.assert_not_called()
+        state = json.loads((self.directory / 'job-status.json').read_text())
+        self.assertEqual(state['execution_status'], 'awaiting_loop_check')
+
+    def test_resume_ignores_the_stale_awaiting_status_it_restarts_from(self):
+        from room_reconstruction import pipeline_cli
+        old = {'execution_status': 'awaiting_loop_check', 'reason': 'pairs_A001', 'updated_at': '1'}
+        states = [old, old, old, {'execution_status': 'running', 'updated_at': '2'}, {'execution_status': 'complete', 'updated_at': '3'}]
+        with patch.object(pipeline_cli, 'prepare_server'), patch.object(pipeline_cli, 'start_worker') as start, \
+                patch.object(pipeline_cli, 'worker_state', side_effect=states), patch.object(pipeline_cli.time, 'sleep'), \
+                patch.object(pipeline_cli, 'fetch_loop_evidence') as fetch, \
+                patch.object(pipeline_cli, 'obtain_bundle', return_value={'job_id': 'job'}) as bundle:
+            self.assertEqual(pipeline_cli.process_server(self.root, self.job), {'job_id': 'job'})
+        start.assert_called_once(); fetch.assert_not_called(); bundle.assert_called_once()
+
+    def test_main_keeps_awaiting_status_and_returns_76(self):
+        from room_reconstruction import pipeline_cli
+        write(self.directory / 'job.json', self.job)
+        with patch.object(pipeline_cli, 'process_server', side_effect=AwaitingLoopCheck('pairs_A001')):
+            self.assertEqual(pipeline_cli.main(self.root, ['resume', '--job-id', 'job']), 76)
+        state = json.loads((self.directory / 'job-status.json').read_text())
+        self.assertEqual(state['execution_status'], 'awaiting_loop_check')
+
+    def test_cli_loop_check_records_decision(self):
+        from room_reconstruction import pipeline_cli
+        write(self.directory / 'job.json', self.job)
+        self.assertEqual(pipeline_cli.main(self.root, ['loop-check', '--job-id', 'job', '--decision', 'rejected']), 0)
+        self.assertEqual(json.loads((self.directory / continuity.DECISION_FILE).read_text())['decision'], 'rejected')

@@ -14,7 +14,7 @@ import time
 
 import yaml
 
-from .pipeline_state import atomic_json,FileLock,workspace_path,WaitingResources,fingerprint
+from .pipeline_state import atomic_json,FileLock,workspace_path,WaitingResources,AwaitingLoopCheck,fingerprint
 from .pipeline_layout import job_dir,create_job_dir,job_asset,is_nested_job
 from .provenance import sha256_file
 from .scope import normalize_scope
@@ -99,7 +99,10 @@ def prepare_server(root,job):
     local=Path(job['local_input_video']);local=local if local.is_absolute() else root/local
     if sha256_file(local)!=job['input_sha256']:raise ValueError('Local video changed since registration')
     _sync(root,job)
-    _sync(root,job,[str((directory/'job.json').relative_to(root)),job['machine_config']])
+    from .pipeline_continuity import DECISION_FILE
+    paths=[str((directory/'job.json').relative_to(root)),job['machine_config']]
+    if (directory/DECISION_FILE).is_file():paths.append(str((directory/DECISION_FILE).relative_to(root)))
+    _sync(root,job,paths)
     # Reuse a byte-identical server copy if present; otherwise upload the selected input.
     code='''import sys,pathlib,hashlib,shutil,json
 root=pathlib.Path(sys.argv[1]);dst=root/sys.argv[2];source=root/sys.argv[3];digest=sys.argv[4]
@@ -131,6 +134,26 @@ with logfile.open('a') as log:
 print(json.dumps({'worker_pid':p.pid}))
 '''
     return json.loads(remote_call(job,code,job['job_id']))
+
+
+def fetch_loop_evidence(root,job):
+    """Copy the server loop-check state, pair list and thumbnails into qa/loop-check; verify the pair-list SHA."""
+    from .pipeline_continuity import STATE_FILE
+    code='''import sys,pathlib,json
+from room_reconstruction.pipeline_layout import resolve_run_dir
+root=pathlib.Path(sys.argv[1]);state=json.loads((job_dir(root,sys.argv[2])/'loop-check.json').read_text())
+print(json.dumps(dict(state=state,pairs_dir=str(resolve_run_dir(root,state['pairs_run']).relative_to(root)))))
+'''
+    found=json.loads(remote_call(job,code,job['job_id']));state,pairs=found['state'],Path(found['pairs_dir'])
+    if pairs.is_absolute() or '..' in pairs.parts or pairs.parts[0]!='outputs':raise ValueError('Invalid loop-pair run path')
+    dest=job_dir(root,job['job_id'])/'qa/loop-check';dest.mkdir(parents=True,exist_ok=True)
+    transport=job['transport']
+    source=(transport['ssh_target']+':'+transport['server_root']+'/' if transport['mode']=='ssh' else str(Path(root))+'/')+str(pairs)
+    _command(['rsync','-a',source+'/loop-pairs.json',str(dest)+'/'],capture_output=True)
+    _command(['rsync','-a',source+'/thumbs',str(dest)+'/'],capture_output=True)
+    if sha256_file(dest/'loop-pairs.json')!=state.get('loop_pairs_sha256'):raise ValueError('Loop-pair evidence SHA differs from server state')
+    atomic_json(dest/STATE_FILE,state)
+    return state
 
 
 def worker_state(job):
@@ -166,12 +189,18 @@ def process_server(root,job,*,detach=False):
     if status['execution_status']=='complete':
         controller_progress(root,job,'downloading')
         return obtain_bundle(root,job)
+    stale=None
     if status['execution_status']!='running':
+        # The status file still shows the state this worker restarts from until the new worker writes.
+        stale=status.get('updated_at');started=time.monotonic()
         start_worker(job);time.sleep(.5)
     if detach:return None
     previous=None
     while True:
         status=worker_state(job);phase=status['execution_status']
+        if stale is not None and status.get('updated_at')==stale and time.monotonic()-started<120:
+            time.sleep(2);continue
+        stale=None
         if phase!=previous:print('Server:',phase,flush=True);previous=phase
         if phase=='complete':
             controller_progress(root,job,'downloading')
@@ -180,6 +209,11 @@ def process_server(root,job,*,detach=False):
             controller_progress(root,job,'waiting_resources',reason=status.get('reason',''))
             atomic_json(job_dir(root,job['job_id'])/'job-status.json',dict(execution_status='waiting_resources',review_status='pending',quality_status='unassessed',scale_status='relative',reason=status.get('reason','')))
             raise WaitingResources('Waiting resources; resume later: '+status.get('reason',''))
+        if phase=='awaiting_loop_check':
+            controller_progress(root,job,'awaiting_loop_check',reason=status.get('reason',''))
+            fetch_loop_evidence(root,job)
+            atomic_json(job_dir(root,job['job_id'])/'job-status.json',dict(execution_status='awaiting_loop_check',review_status='pending',quality_status='unassessed',scale_status='relative',reason='Menunggu cek loop'))
+            raise AwaitingLoopCheck(status.get('reason',''))
         if phase=='failed':raise RuntimeError('Server stage failed: '+status.get('reason',''))
         time.sleep(2)
 
@@ -332,9 +366,10 @@ def main(root,argv=None):
     run.add_argument('--machine-config',default='configs/paths.server.yaml');run.add_argument('--pipeline-config',default='configs/pipeline.yaml')
     run.add_argument('--ssh-target');run.add_argument('--local-worker',action='store_true');run.add_argument('--reuse-config');run.add_argument('--detach',action='store_true')
     run.add_argument('--profile',choices=['room-tour'],default='room-tour');run.add_argument('--review-agent',choices=['manual'],default='manual')
-    for name in ('plan','status','resume','prepare-review','apply-review','repackage'):
+    for name in ('plan','status','resume','prepare-review','apply-review','repackage','loop-check'):
         command=sub.add_parser(name);command.add_argument('--job-id',required=True)
         if name=='apply-review':command.add_argument('--review-file',required=True)
+        if name=='loop-check':command.add_argument('--decision',required=True,choices=['approved','rejected'])
     args=parser.parse_args(argv)
     try:
         if args.action=='run':
@@ -351,6 +386,9 @@ def main(root,argv=None):
             print(json.dumps(state,indent=2));return 0
         with FileLock(directory/'controller.lock'):
             if args.action=='apply-review':return apply_manual_review(root,job,args.review_file)
+            if args.action=='loop-check':
+                from .pipeline_continuity import record_loop_decision
+                record_loop_decision(root,job,args.decision);print('Keputusan tersimpan; jalankan resume');return 0
             if args.action=='prepare-review':
                 from .pipeline_review import prepare_manual_review
                 current=json.loads((directory/'job-status.json').read_text())
@@ -387,6 +425,7 @@ def main(root,argv=None):
             state_file=directory/'job-status.json'
             state=json.loads(state_file.read_text()) if state_file.exists() else {}
             if state.get('execution_status') not in ('completed',):
-                state.update(execution_status='waiting_resources' if isinstance(exc,WaitingResources) else 'failed',reason=str(exc))
+                status='awaiting_loop_check' if isinstance(exc,AwaitingLoopCheck) else 'waiting_resources' if isinstance(exc,WaitingResources) else 'failed'
+                state.update(execution_status=status,reason='Menunggu cek loop' if status=='awaiting_loop_check' else str(exc))
                 atomic_json(state_file,state)
-        return 75 if isinstance(exc,WaitingResources) else 1
+        return 76 if isinstance(exc,AwaitingLoopCheck) else 75 if isinstance(exc,WaitingResources) else 1
