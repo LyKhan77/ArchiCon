@@ -31,6 +31,18 @@ Terminal mencetak `http://<IP-LAN>:8765`; buka alamat itu dari device lain. **Ta
 
 Room tour memakai workspace arsitektur/interior dark mode yang selaras dengan dashboard: thumbnail komponen, kontrol potongan model, canvas 3D, lembar denah terang dan pengukuran draft. Font juga embedded sehingga HTML tetap offline. Untuk job `lantai3_part1_1016_1525`, hasil terbaru adalah v002; refresh halaman jika sebelumnya masih membuka v001. [Panduan kontrol room tour](ROOM_TOUR.md).
 
+## Video demo
+
+MP4 demo dibuat dari job yang sudah selesai; tidak ada stage yang dijalankan ulang dan tidak memakai GPU.
+
+```bash
+cp configs/demo-video.example.yaml outputs/demo/config.yaml   # sekali; ubah rentang split view
+rtk proxy .venv/bin/python scripts/render_demo.py --output outputs/demo/test-5s.mp4 --max-seconds 5
+rtk proxy .venv/bin/python scripts/render_demo.py --fetch-logs --output outputs/demo/archicon-demo.mp4
+```
+
+Isi: satu kalimat ArchiCon, kartu 01 Input video dan 02 Progres, replay stage per job (label `Replay dari job selesai`, tahap pakai ulang diberi `dari run sebelumnya` atau `run E3`), daftar hasil, lalu split view video sumber dan model 3D dari pose kamera tercatat. Celah kamera lebih dari 2 detik ditahan pada pose terakhir dengan label `Tidak terekonstruksi`. Durasi stage hanya ditampilkan jika tercatat (`report.json` atau `progress.log`; `--fetch-logs` menyalin hanya `progress.log` dari server, read-only). Video sumber dicek SHA-256 terhadap job. Output dibuat eksklusif di `outputs/demo/` (git-ignored) dan tidak menimpa file yang ada. Video berisi interior: jangan unggah ke layanan luar.
+
 ## Pemulihan dan review
 
 Pengunci controller dipegang proses detached, sehingga reload/penutupan browser atau restart backend tidak membuka slot job kedua. Pembatas ini mengatur controller dari dashboard; resource/GPU guard pipeline tetap memeriksa proses lain di server. Dashboard tidak mengantrekan job atau menurunkan batas resource.

@@ -148,5 +148,6 @@ window.seek = (frame) => {
   window.__DEMO_STATE__ = { scene: scene.id, job: scene.job, stage, gap };
 };
 window.__DEMO_FRAMES__ = timeline.total;
+window.__DEMO_TIMELINE__ = timeline;
 load().then(() => { window.seek(0); window.__DEMO_READY__ = true; })
   .catch((error) => { window.__DEMO_ERROR__ = String(error?.message || error); });

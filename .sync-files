@@ -36,6 +36,7 @@ src/room_reconstruction/camera_metrics.py
 src/room_reconstruction/poses.py
 src/room_reconstruction/localization.py
 src/room_reconstruction/demo_data.py
+src/room_reconstruction/demo_render.py
 src/room_reconstruction/depth_da3.py
 tests/README.md
 tests/test_provenance.py
@@ -147,6 +148,7 @@ scripts/archive_outputs.py
 src/room_reconstruction/output_archive.py
 tests/test_output_archive.py
 tests/test_tour_build.py
+scripts/render_demo.py
 scripts/serve_dashboard.py
 scripts/start_app.sh
 scripts/dashboard_controller.py

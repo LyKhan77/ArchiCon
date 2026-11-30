@@ -4,6 +4,12 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 
 ## [Unreleased]
 
+### Demo video from finished jobs — 2026-11-30
+
+- `scripts/render_demo.py` renders a 1920×1080, 30 fps H.264 MP4 (no audio) from finished jobs listed in `outputs/demo/config.yaml` (template `configs/demo-video.example.yaml`). Nothing is recomputed.
+- The composition page `web/demo/` (Three.js 0.186.1, esbuild) draws every frame from `seek(frame)`: intro line, steps 01/02, a stage replay labelled `Replay dari job selesai`, delivered outputs, and a split view of the source video next to the mesh rendered from the recorded camera poses. Frames are captured with the pinned Playwright CLI; ffmpeg overlays the source video.
+- Numbers come from recorded files only. Missing stage durations are not shown; camera gaps over 2 s hold the last pose with `Tidak terekonstruksi`. The source video is checked against the job's SHA-256, and the MP4 is created exclusively under git-ignored `outputs/demo/`.
+
 ### Dashboard LAN access — 2026-11-27
 
 - `scripts/start_app.sh --lan` (or `serve_dashboard.py --lan`) also serves the dashboard on the machine's LAN address, opened directly at `http://<LAN-IP>:<port>` with no login. Anyone on the same network can view interiors and start jobs; the terminal prints this warning at start. The Host allowlist adds only the detected LAN address, and mutations still need the same-origin session token. The default stays loopback-only.

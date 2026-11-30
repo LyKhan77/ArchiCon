@@ -36,6 +36,7 @@ class DemoDataTests(unittest.TestCase):
         frames = [dict(frame_id=f'source_{i:06d}', timestamp_seconds=round(i / 59.94, 3)) for i in (0, 30, 60, 90)]
         write(out / self.runs['audit_run'] / 'frame_manifest.json', dict(frames=frames))
         write(out / self.runs['render_run'] / 'report.json', dict(elapsed_seconds=42.5))
+        write(out / self.runs['camera_run'] / 'report.json', dict(elapsed_seconds=12.0))
         cams = [dict(frame_id=f, time=0, matrix=m, vertical_fov_degrees=60.0, position=[m[0][3], m[1][3], m[2][3]])
                 for f, m in (('source_000000', IDENTITY), ('source_000030', YAW90), ('source_000060', IDENTITY))]
         write(out / self.runs['tour_run'] / 'tour-data.json',
@@ -67,6 +68,7 @@ class DemoDataTests(unittest.TestCase):
         self.assertEqual((rows['kamera']['reused'], rows['kamera']['note']), (True, 'run E3'))
         self.assertEqual(rows['sambung area']['run_id'], self.runs['camera_run'])
         self.assertEqual(rows['sambung area']['note'], 'run E3')
+        self.assertIsNone(rows['sambung area']['seconds'])  # part of the camera run, timed there once
         for name in ('depth', 'TSDF', 'mesh', 'tour'):
             self.assertFalse(rows[name]['reused']); self.assertIsNone(rows[name]['note'])
         self.assertEqual(rows['mesh']['seconds'], 42.5)

@@ -98,7 +98,9 @@ def job_facts(root: Path, job: dict, logs_dir: Path | None) -> dict:
     for name, run_id in runs:
         reused = not run_id.startswith(job_id + '_')
         note = E3_NOTE if '_E3_' in run_id else REUSED_NOTE if reused else None
-        stages.append(dict(name=name, run_id=run_id, reused=reused, note=note, seconds=_seconds(root, run_id, logs_dir)))
+        # The merge runs inside the camera attempt; its time is shown once, on the camera row.
+        seconds = None if name == 'sambung area' else _seconds(root, run_id, logs_dir)
+        stages.append(dict(name=name, run_id=run_id, reused=reused, note=note, seconds=seconds))
     delivery = json.loads(workspace_path(root, f'end_product/{job_id}/v001/manifest.json').read_text())
     return dict(job_id=job_id, video=str(video.relative_to(root)), video_duration=duration, frames=len(manifest['frames']),
                 coverage=dict(attempted=bundle['coverage']['attempted'], processed=bundle['coverage']['processed']), areas=len(components),
