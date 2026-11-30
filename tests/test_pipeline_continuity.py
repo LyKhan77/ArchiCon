@@ -31,7 +31,10 @@ class ChooseCameraTests(unittest.TestCase):
         self.pairs = [dict(a=dict(frame_id='f0', t=0.0), b=dict(frame_id='f9', t=30.0), shared=40)]
         self.fail_continuity = None
         self.runner = Mock(); self.runner.run.side_effect = self.execute
-        self.areas = patch.object(continuity, 'accepted_areas', return_value=[{}, {}])
+        self.disjoint = [dict(id='main', frames=[{'frame_id': 'f0'}]), dict(id='component_001', frames=[{'frame_id': 'f9'}])]
+        self.area_map = {}
+        self.areas = patch.object(continuity, 'accepted_areas',
+                                  side_effect=lambda root, run: self.area_map.get(Path(run).name, self.disjoint))
         self.areas.start(); self.addCleanup(self.areas.stop)
         valid = patch('room_reconstruction.pipeline_steps._validate_camera'); valid.start(); self.addCleanup(valid.stop)
 
@@ -108,6 +111,20 @@ class ChooseCameraTests(unittest.TestCase):
         self.decide('approved', loop_pairs_sha256='0' * 64)
         with self.assertRaisesRegex(ValueError, 'another pairs run'):
             self.choose()
+
+    def test_overlapping_unmerged_areas_fall_back_to_baseline(self):
+        self.area_map['continuity'] = [dict(id='main', frames=[{'frame_id': 'f0'}, {'frame_id': 'f5'}]),
+                                       dict(id='component_001', frames=[{'frame_id': 'f5'}, {'frame_id': 'f9'}])]
+        self.assertEqual(self.choose(), self.camera)
+        self.assertEqual(self.stages(), ['S03_continuity'])
+        self.assertEqual(self.state()['status'], 'continuity_overlap_unmerged')
+        self.assertEqual(self.state()['overlaps'], [['main', 'component_001']])
+        self.assertEqual(self.state()['continuity_run'], 'continuity')
+
+    def test_disjoint_areas_still_reach_loop_check(self):
+        with self.assertRaises(AwaitingLoopCheck):
+            self.choose()
+        self.assertEqual(self.stages(), ['S03_continuity', 'S03L_loop_pairs'])
 
     def test_continuity_failure_falls_back_to_baseline(self):
         self.fail_continuity = RuntimeError('Merged model reprojection error 3.1 px exceeds 1.5x')

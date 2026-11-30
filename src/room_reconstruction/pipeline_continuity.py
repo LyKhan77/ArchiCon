@@ -51,6 +51,12 @@ def accepted_areas(root, camera):
     return areas
 
 
+def overlapping_areas(areas):
+    """[id_a, id_b] pairs of areas that share a registered frame: S06G would stack their TSDFs."""
+    frames = [(area['id'], {f['frame_id'] for f in area['frames']}) for area in areas]
+    return [[a, b] for i, (a, mine) in enumerate(frames) for b, theirs in frames[i + 1:] if mine & theirs]
+
+
 def continuity_params(audit, camera, config, settings):
     return dict(audit_run=audit.name, config=config, threads=4, matching='sequential',
                 overlap=settings.get('overlap', 32), quadratic_overlap=True, loop_detection=True,
@@ -79,6 +85,10 @@ def choose_camera(root, job_dir, job, audit, camera, runner, common, config):
         raise
     except Exception as exc:  # The baseline stays valid; a failed experiment never blocks the job.
         _state(job_dir, 'continuity_failed', reason=f'{type(exc).__name__}: {exc}', **base)
+        return camera
+    overlaps = overlapping_areas(accepted_areas(root, continuity))
+    if overlaps:  # Unmerged overlapping areas give double surfaces; separate wings may proceed.
+        _state(job_dir, 'continuity_overlap_unmerged', overlaps=overlaps, continuity_run=continuity.name, **base)
         return camera
     params = dict(audit_run=audit.name, baseline_run=camera.name, continuity_run=continuity.name,
                   min_gap_seconds=settings.get('min_gap_seconds', 20), max_pairs=settings.get('max_pairs', 8))
