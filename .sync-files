@@ -24,6 +24,7 @@ scripts/audit_video.py
 scripts/import_legacy.py
 scripts/reconstruct_cameras.py
 scripts/localize_validation.py
+scripts/loop_pairs.py
 scripts/smoke_da3.py
 src/room_reconstruction/__init__.py
 src/room_reconstruction/provenance.py
@@ -35,6 +36,7 @@ src/room_reconstruction/capture_quality.py
 src/room_reconstruction/camera_metrics.py
 src/room_reconstruction/poses.py
 src/room_reconstruction/localization.py
+src/room_reconstruction/loop_pairs.py
 src/room_reconstruction/demo_data.py
 src/room_reconstruction/demo_render.py
 src/room_reconstruction/depth_da3.py
