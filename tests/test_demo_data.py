@@ -42,6 +42,8 @@ class DemoDataTests(unittest.TestCase):
         write(out / self.runs['tour_run'] / 'tour-data.json',
               dict(components=[dict(id='main', mesh_file='main-viewer.glb', cameras=cams)]))
         (out / self.runs['tour_run'] / 'main-viewer.glb').write_bytes(b'glTF')
+        tour = out / self.runs['tour_run']
+        write(tour / 'manifest.json', dict(artifacts=[dict(file=n, sha256=sha256_file(tour / n)) for n in ('tour-data.json', 'main-viewer.glb')]))
         write(root / 'end_product/demo/v001/manifest.json',
               dict(artifacts=[dict(file='mesh/main.glb'), dict(file='denah/main.svg'), dict(file='room_tour/index.html')]))
         self.job = dict(job_id='demo', video='raw_videos/room.MOV', split=dict(start=0.2, end=1.0, speed=1.0))
@@ -65,9 +67,9 @@ class DemoDataTests(unittest.TestCase):
         rows = {r['name']: r for r in self.facts()['stages']}
         self.assertEqual(list(rows), ['audit', 'kamera', 'sambung area', 'depth', 'TSDF', 'mesh', 'tour'])
         self.assertEqual((rows['audit']['reused'], rows['audit']['note']), (True, 'dari run sebelumnya'))
-        self.assertEqual((rows['kamera']['reused'], rows['kamera']['note']), (True, 'run E3'))
+        self.assertEqual((rows['kamera']['reused'], rows['kamera']['note']), (True, 'run E3 · dari run sebelumnya'))
         self.assertEqual(rows['sambung area']['run_id'], self.runs['camera_run'])
-        self.assertEqual(rows['sambung area']['note'], 'run E3')
+        self.assertEqual(rows['sambung area']['note'], 'run E3 · dari run sebelumnya')
         self.assertIsNone(rows['sambung area']['seconds'])  # part of the camera run, timed there once
         for name in ('depth', 'TSDF', 'mesh', 'tour'):
             self.assertFalse(rows[name]['reused']); self.assertIsNone(rows[name]['note'])
@@ -94,6 +96,15 @@ class DemoDataTests(unittest.TestCase):
         (self.root / 'raw_videos/other.MOV').write_bytes(b'other')
         with self.assertRaisesRegex(ValueError, 'SHA'):
             self.facts(video='raw_videos/other.MOV')
+
+    def test_tour_files_checked_against_tour_manifest(self):
+        for name, data in (('tour-data.json', '{"components": []}'), ('main-viewer.glb', 'glTF changed')):
+            with self.subTest(name=name):
+                path = self.root / 'outputs' / self.runs['tour_run'] / name; original = path.read_bytes()
+                path.write_text(data)
+                with self.assertRaisesRegex(ValueError, 'SHA'):
+                    self.facts()
+                path.write_bytes(original)
 
     def test_invalid_span_rejected(self):
         for split in (dict(start=1.0, end=1.0, speed=1), dict(start=0, end=2.5, speed=1), dict(start=0, end=1, speed=0)):

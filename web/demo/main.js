@@ -161,6 +161,8 @@ window.__DEMO_LAYOUT__ = () => {
         range.selectNodeContents(el);
         const r = range.getBoundingClientRect(), name = `${el.id || el.tagName.toLowerCase()} "${el.textContent.trim().slice(0, 30)}"`;
         if (r.left < 0 || r.top < 0 || r.right > 1920 || r.bottom > 1080) issues.push(`${scene.id}@${frame}: ${name} leaves the frame`);
+        const p = data.pane;  // ffmpeg paints the source video over this rectangle in the split scene
+        if (scene.id === 'split' && r.right > p.x && r.left < p.x + p.w && r.bottom > p.y && r.top < p.y + p.h) issues.push(`${scene.id}@${frame}: ${name} is under the video overlay`);
         boxes.push({ el, name, r });
       }
       boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) => {

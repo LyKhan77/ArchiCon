@@ -77,7 +77,12 @@ def capture_frames(page: Path, frames_dir: Path, limit: int | None) -> dict:
               await page.evaluate((n) => window.seek(n), f);
               await page.screenshot({{path: {json.dumps(str(frames_dir))} + '/' + String(f).padStart(5, '0') + '.png'}});
             }} return {end}; }}'''
-            _cli(session, 'run-code', script)
+            done = re.search(r'### Result\s*\n([^\n]+)', _cli(session, 'run-code', script))
+            if not done or done.group(1).strip() != str(end):
+                raise RuntimeError(f'Frame capture chunk {start}-{end} returned no result')
+        found = len(list(frames_dir.glob('*.png')))
+        if found != total:
+            raise RuntimeError(f'Captured {found} frames, expected {total}')
         return dict(timeline, captured=total)
     finally:
         try:

@@ -1,6 +1,6 @@
 // Recorded-camera pose at a source-video time. Gaps (no camera for over 2 s, the tour's rule)
 // hold the last pose instead of inventing motion through unreconstructed footage.
-import { buildTimeline } from '../tour/timeline.js';
+const GAP_SECONDS = 2;  // web/tour/timeline.js buildTimeline default
 
 function slerp(a, b, u) {
   let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
@@ -22,11 +22,11 @@ export function poseAt(cameras, t) {
   const first = cameras[0], last = cameras.at(-1);
   if (t <= first.t) return pose(first);
   if (t >= last.t) return pose(last);
-  const { gaps } = buildTimeline([{ id: 'main', cameras: cameras.map((c) => ({ time: c.t })) }]);
-  const gap = gaps.find((g) => t > g.start && t < g.end);
   const i = cameras.findIndex((c, k) => c.t <= t && t < cameras[k + 1].t);
-  if (gap) return pose(cameras[i], { start: gap.start, end: gap.end });
-  const a = cameras[i], b = cameras[i + 1], u = (t - a.t) / (b.t - a.t);
+  const a = cameras[i], b = cameras[i + 1];
+  // Same threshold as the tour timeline, decided on the bracketing pair so lone edge cameras count too.
+  if (b.t - a.t > GAP_SECONDS) return pose(a, { start: a.t, end: b.t });
+  const u = (t - a.t) / (b.t - a.t);
   return {
     position: a.position.map((v, k) => v + (b.position[k] - v) * u),
     quaternion: slerp(a.quaternion, b.quaternion, u),

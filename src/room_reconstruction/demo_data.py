@@ -84,12 +84,18 @@ def job_facts(root: Path, job: dict, logs_dir: Path | None) -> dict:
     manifest = json.loads((resolve_run_dir(root, bundle['audit_run']) / 'frame_manifest.json').read_text())
     times = {f['frame_id']: float(f['timestamp_seconds']) for f in manifest['frames']}
     tour = resolve_run_dir(root, bundle['tour_run'])
-    components = json.loads((tour / 'tour-data.json').read_text())['components']
+    recorded = {a['file']: a['sha256'] for a in json.loads((tour / 'manifest.json').read_text())['artifacts']}
+    def checked(name):
+        path = workspace_path(root, tour / name)
+        if recorded.get(name) != sha256_file(path):
+            raise ValueError(f'Tour file SHA differs from its S07 manifest: {name}')
+        return path
+    components = json.loads(checked('tour-data.json').read_text())['components']
     component = components[0]
     cameras = [dict(t=times[c['frame_id']], position=[float(v) for v in c['position']],
                     quaternion=_quaternion(c['matrix']), fov=float(c['vertical_fov_degrees']))
                for c in component['cameras']]
-    mesh = workspace_path(root, tour / component['mesh_file'])
+    mesh = checked(component['mesh_file'])
     row = bundle['components'][0]
     runs = [('audit', bundle['audit_run']), ('kamera', bundle['camera_run']), ('sambung area', bundle['camera_run']),
             ('depth', row['depth_run']), ('TSDF', row['surface_run']), ('mesh', row['render_run']),
@@ -97,7 +103,7 @@ def job_facts(root: Path, job: dict, logs_dir: Path | None) -> dict:
     stages = []
     for name, run_id in runs:
         reused = not run_id.startswith(job_id + '_')
-        note = E3_NOTE if '_E3_' in run_id else REUSED_NOTE if reused else None
+        note = ' · '.join(n for n, on in ((E3_NOTE, '_E3_' in run_id), (REUSED_NOTE, reused)) if on) or None
         # The merge runs inside the camera attempt; its time is shown once, on the camera row.
         seconds = None if name == 'sambung area' else _seconds(root, run_id, logs_dir)
         stages.append(dict(name=name, run_id=run_id, reused=reused, note=note, seconds=seconds))

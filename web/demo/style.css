@@ -37,7 +37,8 @@ h2 { margin-top: 12px; font-size: 44px; font-weight: 300; }
 #video-pane { left: 96px; width: 540px; background: var(--layer); }
 #model-pane { left: 684px; width: 1140px; }
 #model-pane canvas { position: absolute; inset: 0; }
-.pane-label { position: absolute; z-index: 2; left: 16px; top: 16px; background: rgba(22, 22, 22, .8); padding: 8px 14px; font-size: 22px; }
+.pane-title { position: absolute; top: 18px; font-size: 22px; color: var(--secondary); }
+#video-label { left: 96px; } #model-label { left: 684px; }
 #gap-label { position: absolute; z-index: 2; left: 16px; bottom: 16px; background: rgba(22, 22, 22, .85); border-left: 3px solid #f1c21b; padding: 10px 16px; font-size: 24px; }
 #split-meta { position: absolute; left: 684px; top: 1030px; display: flex; gap: 32px; font-size: 20px; color: var(--secondary); }
 #replay { position: absolute; right: 48px; top: 32px; border: 1px solid var(--border); padding: 8px 14px; font-size: 20px; color: var(--secondary); }

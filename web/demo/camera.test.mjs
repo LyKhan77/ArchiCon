@@ -31,3 +31,12 @@ test('times before the first and after the last camera clamp', () => {
   near(poseAt(cameras, 9).position, [6, 0, 0]);
   assert.equal(poseAt(cameras, 9).gap, null);
 });
+
+test('a lone camera next to a long gap still marks the gap', () => {
+  const first = poseAt([cam(0, 0), cam(5, 5), cam(6, 6)], 2.5);
+  near(first.position, [0, 0, 0]);
+  assert.deepEqual(first.gap, { start: 0, end: 5 });
+  const last = poseAt([cam(0, 0), cam(1, 1), cam(6, 6)], 3.5);
+  near(last.position, [1, 0, 0]);
+  assert.deepEqual(last.gap, { start: 1, end: 6 });
+});

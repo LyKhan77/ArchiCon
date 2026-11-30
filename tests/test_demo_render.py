@@ -58,6 +58,34 @@ class RenderTests(unittest.TestCase):
             demo_render.render(self.root, self.root / 'c.yaml', self.root / 'outputs/jobs/x.mp4',
                                fetch_logs=False, max_seconds=None)
 
+    def capture(self, results, pngs):
+        page = self.root / 'outputs/demo/build/index.html'; page.parent.mkdir(parents=True); page.write_text('x')
+        frames = page.parent / 'frames'
+        calls = iter(results)
+        def cli(session, *args, timeout=600):
+            if args[0] != 'run-code':
+                return ''
+            out = next(calls)
+            if 'timeline' in out:
+                for i in range(pngs):
+                    (frames / f'{i:05d}.png').write_bytes(b'png')
+            return out
+        with patch.object(demo_render, '_cli', side_effect=cli), patch.object(demo_render, 'CHUNK_FRAMES', 2):
+            return demo_render.capture_frames(page, frames, None)
+
+    READY = '### Result\n{"error": null, "layout": [], "timeline": {"total": 4, "scenes": []}}\n'
+
+    def test_capture_requires_each_chunk_result(self):
+        with self.assertRaisesRegex(RuntimeError, 'chunk'):
+            self.capture([self.READY, '### Result\n2\n', 'no result here'], 4)
+
+    def test_capture_requires_every_frame_file(self):
+        with self.assertRaisesRegex(RuntimeError, 'frames'):
+            self.capture([self.READY, '### Result\n2\n', '### Result\n4\n'], 3)
+
+    def test_capture_returns_timeline_when_complete(self):
+        self.assertEqual(self.capture([self.READY, '### Result\n2\n', '### Result\n4\n'], 4)['captured'], 4)
+
     def test_fetch_logs_copies_only_progress_logs(self):
         transport = dict(ssh_target='server', project_root='/srv/archicon')
         with patch.object(demo_render.subprocess, 'run') as run:
