@@ -61,11 +61,14 @@ def capture_frames(page: Path, frames_dir: Path, limit: int | None) -> dict:
         _cli(session, 'open', '--config', str(config), page.as_uri())
         ready = '''async page => { await page.waitForFunction(() => window.__DEMO_READY__ || window.__DEMO_ERROR__, null, {timeout: 300000});
           await page.evaluate(() => document.fonts.ready);
-          return await page.evaluate(() => ({error: window.__DEMO_ERROR__ || null, timeline: window.__DEMO_TIMELINE__})); }'''
+          return await page.evaluate(() => ({error: window.__DEMO_ERROR__ || null, timeline: window.__DEMO_TIMELINE__,
+            layout: window.__DEMO_READY__ ? window.__DEMO_LAYOUT__() : []})); }'''
         match = re.search(r'### Result\s*\n([^\n]+)', _cli(session, 'run-code', ready))
         state = json.loads(match.group(1)) if match else {'error': 'no result from page'}
         if state['error']:
             raise RuntimeError('Demo page failed: ' + state['error'])
+        if state['layout']:
+            raise RuntimeError('Demo text layout overlaps or leaves the frame: ' + '; '.join(state['layout'][:8]))
         timeline = state['timeline']
         total = timeline['total'] if limit is None else min(timeline['total'], limit)
         for start in range(0, total, CHUNK_FRAMES):

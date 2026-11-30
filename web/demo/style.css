@@ -11,7 +11,7 @@ html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--
 .headline { margin-top: 56px; max-width: 1300px; font-size: 56px; font-weight: 300; line-height: 1.25; }
 .eyebrow { color: var(--link); font-size: 22px; letter-spacing: .04em; }
 h2 { margin-top: 12px; font-size: 44px; font-weight: 300; }
-#steps { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; align-content: center; }
+#steps.active { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; align-content: center; }
 .card { border: 1px solid var(--border); background: var(--layer); padding: 48px; min-height: 560px; }
 .card .index { color: var(--blue); font-size: 28px; }
 .card dl { margin-top: 40px; display: grid; grid-template-columns: auto 1fr; gap: 18px 32px; font-size: 26px; }
