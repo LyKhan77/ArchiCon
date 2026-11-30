@@ -35,6 +35,7 @@ src/room_reconstruction/capture_quality.py
 src/room_reconstruction/camera_metrics.py
 src/room_reconstruction/poses.py
 src/room_reconstruction/localization.py
+src/room_reconstruction/demo_data.py
 src/room_reconstruction/depth_da3.py
 tests/README.md
 tests/test_provenance.py
