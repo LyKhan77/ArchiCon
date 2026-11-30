@@ -23,6 +23,10 @@ class WaitingResources(RuntimeError):
     pass
 
 
+class AwaitingLoopCheck(RuntimeError):
+    """The job stops before depth until the user decides on the continuity loop pairs."""
+
+
 class StageExecutionError(RuntimeError):
     def __init__(self,message,run_dir,stage_status=None):
         super().__init__(message);self.run_dir=Path(run_dir);self.stage_status=stage_status or {}

@@ -128,6 +128,7 @@ tests/test_pipeline_cli.py
 web/tour/calibration.js
 web/tour/calibration.test.mjs
 src/room_reconstruction/pipeline_cameras.py
+src/room_reconstruction/pipeline_continuity.py
 tests/test_pipeline_cameras.py
 schemas/agent-review.schema.json
 src/room_reconstruction/pipeline_layout.py

@@ -14,7 +14,7 @@ import traceback
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 
-from room_reconstruction.pipeline_state import FileLock, StageRunner, WaitingResources, atomic_json
+from room_reconstruction.pipeline_state import AwaitingLoopCheck, FileLock, StageRunner, WaitingResources, atomic_json
 from room_reconstruction.pipeline_steps import run_server
 from room_reconstruction.provenance import load_yaml
 from room_reconstruction.pipeline_layout import job_dir,job_asset
@@ -59,6 +59,9 @@ def process_job(root, job_id):
             update('complete', bundle=str((directory / 'bundle.json').relative_to(root)))
             log('Worker completed: bundle verified')
             return 0
+        except AwaitingLoopCheck as exc:
+            update('awaiting_loop_check', str(exc)); log('Awaiting loop check: ' + str(exc))
+            return 76
         except WaitingResources as exc:
             update('waiting_resources', str(exc)); log('Waiting resources: ' + str(exc))
             return 75

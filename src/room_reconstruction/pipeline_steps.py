@@ -497,6 +497,9 @@ def run_server(root, job_dir, job, runner):
         camera = runner.run('S03_camera', [audit, root / config], params, stage_command(root, 'camera', **params),
                             expected=('report.json', 'manifest.json'), **common)
     _validate_camera(root, camera, audit, job['input_sha256'])
+    if not reuse.get('camera_run'):
+        from .pipeline_continuity import choose_camera
+        camera = choose_camera(root, job_dir, job, audit, camera, runner, common, config)
     # A downstream refinement cannot erase failures of omitted upstream maps.
     failed_components = [dict(item) for item in reuse.get('failed_components',[])]
     def failure(row, stage, exc):
