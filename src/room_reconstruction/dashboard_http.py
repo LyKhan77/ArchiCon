@@ -135,6 +135,9 @@ def make_server(service, *, port=8765, lan_hosts=()):
                 match=re.fullmatch(r'/api/jobs/([A-Za-z0-9_-]+)/resume',path)
                 if match:
                     return self._json(202,service.resume_job(match.group(1)))
+                match=re.fullmatch(r'/api/jobs/([A-Za-z0-9_-]+)/loop-check',path)
+                if match:
+                    return self._json(200,service.decide_loop_check(match.group(1),str(self._body().get('decision',''))))
                 match=re.fullmatch(r'/api/jobs/([A-Za-z0-9_-]+)/review',path)
                 if match:
                     data=self._body()

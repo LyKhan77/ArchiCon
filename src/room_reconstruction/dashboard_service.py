@@ -115,7 +115,7 @@ class DashboardService:
             code=proc.wait()
             if code:
                 state_path=directory/'job-status.json';state=read_json(state_path)
-                if state.get('execution_status') not in ('completed','failed','waiting_resources'):
+                if state.get('execution_status') not in ('completed','failed','waiting_resources','awaiting_loop_check'):
                     state.update(execution_status='failed',reason='Controller berhenti; lihat log lalu gunakan Lanjutkan.')
                     atomic_json(state_path,state)
         threading.Thread(target=reap,name='archicon-controller-wait',daemon=True).start()
@@ -175,7 +175,8 @@ class DashboardService:
             if path.suffix.lower() in ('.png','.jpg','.jpeg') and path.is_file():
                 value=str(path.relative_to(self.root)); self._safe(value,'outputs')
                 # Capture thumbnails are served but never listed as previews, downloads or review evidence.
-                public[value]='capture' if path.is_relative_to(directory/'qa/capture') else 'preview'
+                public[value]=('capture' if path.is_relative_to(directory/'qa/capture') else
+                               'loop' if path.is_relative_to(directory/'qa/loop-check') else 'preview')
         saved=read_json(directory/'dashboard-snapshot.json')
         for segment in (saved.get('capture_quality') or {}).get('segments',[]):
             try:
@@ -306,6 +307,28 @@ class DashboardService:
         updated=read_json(directory/'job-status.json')
         return dict(payload,delivery=updated.get('delivery'),review_file=str((review_dir/'agent-review.json').relative_to(self.root)))
 
+    def loop_check(self,jid):
+        """Fetched continuity evidence for the manual same-place check, or None."""
+        from .pipeline_continuity import DECISION_FILE, STATE_FILE
+        directory=job_dir(self.root,jid);base=directory/'qa/loop-check';state=read_json(base/STATE_FILE)
+        if not state: return None
+        evidence=read_json(base/'loop-pairs.json');pairs=[]
+        for row in evidence.get('pairs',[]):
+            sides={}
+            for side in ('a','b'):
+                image=(base/row[side]['image']).resolve() if row[side].get('image') else None
+                ok=image is not None and image.is_relative_to(base.resolve()) and image.is_file()
+                sides[side]=dict(t=row[side]['t'],image=str(image.relative_to(self.root.resolve())) if ok else None)
+            pairs.append(dict(sides,shared=row['shared'],angle_degrees=row['angle_degrees'],distance_steps=row['distance_steps']))
+        return dict(status=state.get('status'),decision=read_json(directory/DECISION_FILE).get('decision'),
+                    pairs=pairs,coverage=evidence.get('coverage'))
+
+    def decide_loop_check(self,jid,decision):
+        from . import pipeline_continuity
+        job=self._job(jid)
+        saved=pipeline_continuity.record_loop_decision(self.root,job,decision)
+        return dict(decision=saved['decision'],resumed=self.resume_job(jid))
+
     def job_view(self,jid):
         job=self._job(jid); directory=job_dir(self.root,jid); state=read_json(directory/'job-status.json')
         saved=read_json(directory/'dashboard-snapshot.json')
@@ -313,9 +336,9 @@ class DashboardService:
         control=self.control(); active=control.get('busy') and control.get('job_id')==jid
         local_phase=read_json(directory/'controller-progress.json')
         status=state.get('execution_status','unknown')
-        if active and status not in ('completed','waiting_resources'): status='running'
+        if active and status not in ('completed','waiting_resources','awaiting_loop_check'): status='running'
         public=self._public(jid)
-        downloads=[dict(path=p,name=Path(p).name,kind=k) for p,k in public.items() if k not in ('preview','capture')]
+        downloads=[dict(path=p,name=Path(p).name,kind=k) for p,k in public.items() if k not in ('preview','capture','loop')]
         previews=[dict(path=p,label=Path(p).stem.replace('_',' ')) for p,k in public.items() if k=='preview']
         try:
             age=max(0,time.time()-datetime.fromisoformat(live['updated_at']).timestamp())
@@ -336,7 +359,7 @@ class DashboardService:
                     reason=state.get('reason') or live.get('worker',{}).get('reason',''),phase=local_phase,
                     stages=live.get('stages',[]),worker=live.get('worker',{}),previews=previews[:12],downloads=downloads,
                     delivery=state.get('delivery'),input_path=job.get('local_input_video'),
-                    review=self.review_session(jid),
+                    review=self.review_session(jid),loop_check=self.loop_check(jid),
                     capture_quality=live.get('capture_quality'),
                     elapsed_seconds=elapsed,elapsed_basis=elapsed_basis,
                     controller_active=bool(active),started_at=control.get('started_at') if active else None,

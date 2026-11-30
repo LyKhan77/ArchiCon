@@ -349,6 +349,72 @@ p.write_text(json.dumps({'execution_status':'completed','review_status':'pending
         server=make_server(self.service,port=0);self.addCleanup(server.server_close)
         self.assertEqual(server.server_address[0],'127.0.0.1')
 
+    def loop_job(self, jid='existing'):
+        directory=self.job(jid)
+        state=json.loads((directory/'job-status.json').read_text());state['execution_status']='awaiting_loop_check'
+        atomic_json(directory/'job-status.json',state)
+        base=directory/'qa/loop-check';(base/'thumbs').mkdir(parents=True)
+        for fid in ('f0','f9'):(base/'thumbs'/(fid+'.jpg')).write_bytes(b'jpg')
+        pairs=[dict(a=dict(frame_id='f0',t=1.0,image='thumbs/f0.jpg'),b=dict(frame_id='f9',t=31.0,image='thumbs/f9.jpg'),
+                    shared=40,bucket_shared=40,angle_degrees=12.0,distance_steps=2.5)]
+        coverage=dict(baseline=dict(frames=150,areas=3),continuity=dict(frames=158,areas=1),lost=[dict(start=47.1,end=47.8)])
+        atomic_json(base/'loop-pairs.json',dict(schema_version=1,pairs=pairs,coverage=coverage))
+        atomic_json(base/'loop-check.json',dict(status='awaiting',pairs_run='pairs_A001',loop_pairs_sha256='x'))
+        return directory
+
+    def test_job_view_exposes_loop_check_pairs(self):
+        self.loop_job()
+        view=self.service.job_view('existing')
+        self.assertEqual(view['execution_status'],'awaiting_loop_check')
+        check=view['loop_check']
+        self.assertEqual((check['status'],check['decision']),('awaiting',None))
+        self.assertEqual(check['coverage']['continuity']['areas'],1)
+        pair=check['pairs'][0]
+        self.assertEqual(pair['a'],dict(t=1.0,image='outputs/jobs/existing/qa/loop-check/thumbs/f0.jpg'))
+        self.assertEqual((pair['shared'],pair['angle_degrees'],pair['distance_steps']),(40,12.0,2.5))
+        self.assertEqual(self.service.artifact_file('existing',pair['b']['image']).name,'f9.jpg')
+
+    def test_job_view_without_loop_check_is_none(self):
+        self.job();self.assertIsNone(self.service.job_view('existing')['loop_check'])
+
+    def test_loop_thumbnails_are_not_previews(self):
+        self.loop_job();view=self.service.job_view('existing')
+        self.assertFalse(any('loop-check' in p['path'] for p in view['previews']))
+        self.assertFalse(any('loop-check' in d['path'] for d in view['downloads']))
+
+    def test_decide_loop_check_records_then_resumes(self):
+        self.loop_job()
+        with patch('room_reconstruction.pipeline_continuity.record_loop_decision',return_value={'decision':'rejected'}) as record, \
+                patch.object(self.service,'resume_job',return_value={'job_id':'existing','pid':1}) as resume:
+            result=self.service.decide_loop_check('existing','rejected')
+        self.assertEqual(record.call_args.args[2],'rejected');resume.assert_called_once_with('existing')
+        self.assertEqual(result,dict(decision='rejected',resumed={'job_id':'existing','pid':1}))
+
+    def test_reaper_keeps_awaiting_loop_check(self):
+        directory=self.loop_job()
+        self.controller.write_text('import sys\nsys.exit(76)\n')
+        self.service.resume_job('existing')
+        for _ in range(50):
+            if not self.service.control()['busy']:break
+            time.sleep(.05)
+        time.sleep(.2)
+        self.assertEqual(json.loads((directory/'job-status.json').read_text())['execution_status'],'awaiting_loop_check')
+
+    def test_http_loop_check_requires_token_and_valid_decision(self):
+        self.loop_job();server=make_server(self.service,port=0);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        self.addCleanup(server.server_close);self.addCleanup(server.shutdown)
+        host=f'127.0.0.1:{server.server_port}'
+        def request(body,headers=None):
+            c=http.client.HTTPConnection('127.0.0.1',server.server_port,timeout=5)
+            c.request('POST','/api/jobs/existing/loop-check',body=json.dumps(body),headers=headers or {'Content-Type':'application/json'});r=c.getresponse();data=r.read();c.close();return r.status,data
+        self.assertEqual(request({'decision':'approved'})[0],403)
+        c=http.client.HTTPConnection('127.0.0.1',server.server_port,timeout=5);c.request('GET','/api/config');token=json.loads(c.getresponse().read())['token'];c.close()
+        headers={'Content-Type':'application/json','X-ArchiCon-Token':token,'Origin':'http://'+host}
+        self.assertEqual(request({'decision':'maybe'},headers)[0],400)
+        with patch.object(self.service,'decide_loop_check',return_value={'decision':'approved','resumed':{}}) as decide:
+            status,body=request({'decision':'approved'},headers)
+        self.assertEqual(status,200);decide.assert_called_once_with('existing','approved')
+
     def test_http_manual_review_endpoint_requires_token_and_reject_reason(self):
         self.review_job();server=make_server(self.service,port=0);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
         self.addCleanup(server.server_close);self.addCleanup(server.shutdown)
