@@ -39,6 +39,7 @@ Bila kamera baseline terpecah menjadi beberapa area, job menjalankan satu run ka
 - **Setujui, lanjut depth** memakai kamera hasil sambung; **Tolak, pakai baseline** memakai kamera baseline. Klik langsung melanjutkan job. Keputusan tidak dapat diubah; untuk pilihan lain buat job baru.
 - Judul tab mendapat `(!)` selama ada job menunggu. **Aktifkan notifikasi** (sekali) mengizinkan notifikasi desktop browser saat job baru menunggu; tab dashboard harus terbuka.
 - CLI: `rtk proxy .venv/bin/python scripts/run_pipeline.py loop-check --job-id JOB --decision approved|rejected`, lalu `resume`.
+- Bila run sambung masih menyisakan area yang berbagi frame tetapi tidak tergabung, job memakai kamera baseline tanpa kartu cek loop, supaya mesh tidak bertumpuk dobel.
 - Matikan dengan `continuity.enabled: false` di `configs/pipeline.yaml`. Job dengan baseline satu area, job lama, dan job `--reuse-config` kamera berjalan seperti sebelumnya.
 
 ## Video demo

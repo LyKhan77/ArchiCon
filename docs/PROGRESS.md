@@ -4,6 +4,23 @@
 
 Atas persetujuan pengguna, folder job, produk `end_product` dan run eksperimen lepas berikut dihapus dari lokal dan server: 16 job lama Oktober (lantai2_part4, lantai3_adaptive, aligned, dense, global, part1, part2_1023, longseq_baseline, stationary-test, workshop_1028), `lantai3-videopanjang-v2`, E1 `A001`, E2 `A001`, serta run `*_l3p2_*`, `bench_*` dan `*_glass*`. Yang disimpan: `lantai3-videopanjang`, `lantai3-videopanjang-v3`, `workshop-lantai3-pt1`, E1 `A002`, `outputs/archive`, `end_product/part1`, `part2` dan cache layout. Bagian riwayat di bawah tetap menjadi catatan, tetapi file bukti run yang dihapus tidak tersedia lagi.
 
+## Adaptive merge gate on saved models — 30 November 2026
+
+**Why.** The user reported that the `lantai3-pt1-loop` tour was connected but noisy, noisier than `lantai3-pt1-e3`. Its continuity merge had been rejected (`sim3_failed`), so S06G stacked two TSDF meshes. The user asked for a gate that works for every environment, without hardcoded thresholds.
+
+**Change** (branch `feat/adaptive-merge`): point correspondences from shared keypoints, an LMedS seed with MAD refit, and a held-out reprojection gate relative to the target's own error. The error-growth limit is now mean + std of the merged inputs. Overlapping unmerged continuity areas fall back to the baseline.
+
+**Read-only CPU check** of the gate on the saved mapping models on the server (no merge, no new attempt):
+
+| Run | Models (images) | Shared frames | Correspondences fit / held out / inliers | Median aligned / p95 own px | Gate |
+|---|---|---|---|---|---|
+| `lantai3-pt1-loop` `S03_continuity_A001` | 209 + 78 | 20 | 1956 / 977 / 1403 | 0.78 / 2.35 | accept (was `sim3_failed`) |
+| `lantai3-pt1_E3_camera_A001` | 206 + 79 | 20 | 2072 / 1035 / 1462 | 0.74 / 2.28 | accept (as before) |
+| `workshop-e3_E3_camera_A001` | 1 model | — | — | — | no merge needed |
+
+- Per shared frame in `lantai3-pt1-loop`: 19 of the 20 frames agree to 0.01–0.02 median camera steps and ≤ 0.05°. The 20th, `keyframe_000050`, is registered in the large model with a single 3D point, so its pose is unreliable: 10,245 steps and 94.6° off. That one frame broke the old centre-only fit, and it also dominates the reported `center_max_relative` / `orientation_max_degrees` diagnostics. The point gate is unaffected, because the frame contributes at most one correspondence.
+- The re-triangulation, global BA and error-growth check run only in a new `S03_continuity` attempt. That needs a new job; depth then needs GPU confirmation.
+
 ## First UI job with the automatic loop check — 30 November 2026
 
 **Job `lantai3-pt1-loop`** was started by the user from the dashboard on `raw_videos/lantai3_part1.MOV`, with `processing.continuity.enabled: true`.

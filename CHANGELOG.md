@@ -4,6 +4,13 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 
 ## [Unreleased]
 
+### Adaptive camera-model merge — 2026-11-30
+
+- `--merge-shared-models` no longer fits Sim(3) on shared camera centres. It pairs the 3D points that shared keypoints see in both models, seeds the fit with least-median-of-squares, then refits on 3-sigma MAD inliers. Shared frames on a straight path no longer block a merge.
+- The gate holds out every third correspondence and projects it into the shared target images. A model is absorbed when the median aligned error is at most the p95 of the target model's own error on the same observations. The fixed limits (6 shared frames, 2 % centre, 3° orientation) are removed, and centre/orientation residuals are reported as diagnostics only.
+- After global BA the merged mean observation error must stay within the merged inputs' pooled mean + one standard deviation, replacing the fixed 1.5×.
+- `S03_continuity` falls back to the baseline cameras, without a loop check, when two of its accepted areas still share frames (`continuity_overlap_unmerged`), because S06G would stack their meshes. Disjoint areas still go to the loop check.
+
 ### Continuity run and manual loop check — 2026-11-30
 
 - A job whose baseline camera run has more than one accepted area runs one CPU continuity camera attempt (`S03_continuity`, seeded E3 flags) and a loop-pair evidence stage (`S03L_loop_pairs`: up to 8 pairs at least 20 s apart that join different baseline areas, plus the coverage difference). Enabled by `processing.continuity` in `configs/pipeline.yaml`.
