@@ -272,6 +272,19 @@ class MergeSharedModelsTests(unittest.TestCase):
         for i, image in result[2].images.items():
             np.testing.assert_allclose(image.w2c, before[i])
 
+    def test_merge_within_input_noise_passes(self):
+        p, _ = self.fake()
+        _, report = self.merge({1: model(names(0, 10)), 2: model(names(4, 12), source=True)}, p)
+        errors = report['reprojection_error_px']
+        self.assertEqual(sorted(errors['before']), [1, 2])
+        self.assertEqual(set(errors['before'][1]), {'mean', 'std'})
+        self.assertLessEqual(errors['after'], errors['limit'])
+
+    def test_merge_worse_than_input_noise_fails(self):
+        p, _ = self.fake(error_shift=5.0)
+        with self.assertRaisesRegex(ValueError, 'reprojection error'):
+            self.merge({1: model(names(0, 10)), 2: model(names(4, 12), source=True)}, p)
+
     def test_single_model_is_untouched(self):
         p, calls = self.fake()
         only = model(names(0, 10))

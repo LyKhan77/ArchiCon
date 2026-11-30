@@ -9,14 +9,13 @@ import math
 import numpy as np
 
 from .alignment import _residuals, fit_similarity, transform_points
+from .poses import observation_residuals
 
 # Every tolerance is derived from the models' own observation noise; the only constants are
 # math or statistical rules (Umeyama needs 3 points, 3-sigma MAD trimming, one standard deviation).
 MIN_POINTS = 3
 THRESHOLDS = {'rule': 'median_aligned_px <= p95_own_px', 'inlier_rule': 'median + 3 * 1.4826 * MAD',
               'error_growth_rule': 'merged_mean_px <= input_mean_px + input_std_px'}
-# A merge whose global BA error exceeds the worst input model by this factor fails the attempt.
-MAX_ERROR_GROWTH = 1.5
 
 
 def _poses(model, ids):
@@ -159,8 +158,7 @@ def merge_shared_models(p, models, database, images, output, threads, frozen_int
     """Return (models, report); the merged model keeps the root's model_id and absorbed ids are removed."""
     report = {'merged': False, 'root_model_id': None, 'absorbed': [], 'kept_separate': [],
               'thresholds': dict(THRESHOLDS),
-              'reprojection_error_px': {'before': {int(k): float(m.compute_mean_reprojection_error())
-                                                   for k, m in models.items()}, 'after': None},
+              'reprojection_error_px': {'before': {}, 'limit': None, 'after': None},
               'registered_images': None, 'points3D': None}
     if len(models) < 2:
         return models, report
@@ -193,6 +191,13 @@ def merge_shared_models(p, models, database, images, output, threads, frozen_int
                                    'added_images': _absorb(p, merged, source)})
     if not report['absorbed']:
         return models, report
+    # The limit comes from the models actually merged (a similarity keeps their reprojection errors).
+    inputs = [root_id] + [k for k in models if int(k) in {row['model_id'] for row in report['absorbed']}]
+    before = {int(k): np.asarray(observation_residuals(models[k]), dtype=float) for k in inputs}
+    pooled = np.concatenate(list(before.values()))
+    report['reprojection_error_px'].update(
+        before={k: {'mean': float(v.mean()), 'std': float(v.std())} for k, v in before.items()},
+        limit=float(pooled.mean() + pooled.std()))
     options = p.IncrementalPipelineOptions()
     options.num_threads = threads
     ba = p.BundleAdjustmentOptions()
@@ -203,12 +208,12 @@ def merge_shared_models(p, models, database, images, output, threads, frozen_int
                                   refine_intrinsics=False)
     p.bundle_adjustment(result, ba)
     report.update(merged=True, registered_images=int(result.num_reg_images()), points3D=int(result.num_points3D()))
-    after = float(result.compute_mean_reprojection_error())
+    after = float(np.mean(observation_residuals(result)))
     report['reprojection_error_px']['after'] = after
-    worst = max(report['reprojection_error_px']['before'].values())
-    if not np.isfinite(after) or after > MAX_ERROR_GROWTH * worst:
+    limit = report['reprojection_error_px']['limit']
+    if not np.isfinite(after) or after > limit:
         raise ValueError(f'Merged model reprojection error {after:.3f} px exceeds '
-                         f'{MAX_ERROR_GROWTH}x the worst input model ({worst:.3f} px)')
+                         f'input mean + std ({limit:.3f} px)')
     absorbed = {row['model_id'] for row in report['absorbed']}
     out = {k: m for k, m in models.items() if int(k) not in absorbed}
     out[root_id] = result
