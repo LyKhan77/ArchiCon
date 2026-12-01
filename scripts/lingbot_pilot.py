@@ -80,16 +80,18 @@ def infer(args):
     predictions, images_cpu = demo.postprocess(predictions, predictions['images'])
     images_cpu = images_cpu.reshape(-1, *images_cpu.shape[-3:])  # drop the single-sequence batch axis
     rgb = (images_cpu.permute(0, 2, 3, 1).numpy() * 255).clip(0, 255).astype(np.uint8)
-    np.savez(out / 'predictions.npz', names=np.array([Path(p).name for p in paths]), images=rgb,
-             extrinsic_w2c=predictions['extrinsic'].float().numpy(), intrinsic=predictions['intrinsic'].float().numpy(),
-             depth=predictions['depth'].half().numpy(), depth_conf=predictions['depth_conf'].half().numpy(),
-             world_points=predictions['world_points'].half().numpy(),
-             world_points_conf=predictions['world_points_conf'].half().numpy())
+    # Save every array the model returned; the map step unprojects depth when world points are absent.
+    arrays = dict(names=np.array([Path(p).name for p in paths]), images=rgb,
+                  extrinsic_w2c=predictions['extrinsic'].float().numpy(), intrinsic=predictions['intrinsic'].float().numpy())
+    for key in ('depth', 'depth_conf', 'world_points', 'world_points_conf'):
+        if key in predictions:
+            arrays[key] = predictions[key].half().numpy()
+    np.savez(out / 'predictions.npz', **arrays)
     report = dict(stage='lingbot_pilot_infer', checkpoint=CHECKPOINT, frames=args.frames, frame_count=count,
                   image_size=list(rgb.shape[1:3]), mode='streaming', keyframe_interval=keyframe_interval, oom_attempts=attempts, dtype=str(dtype),
                   attention='sdpa', inference_seconds=round(seconds, 1), gpu_peak_reserved_gib=round(peak, 2),
                   gpu_budget_gib=args.budget_gib, within_budget=peak <= args.budget_gib,
-                  scale='arbitrary (not metric)', intrinsics='predicted')
+                  scale='arbitrary (not metric)', intrinsics='predicted', saved=sorted(arrays))
     (out / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps(report))
 
@@ -104,6 +106,18 @@ def horizontal_frame(c2w, points):
     _, vectors = np.linalg.eigh(flat.T @ flat)
     x = vectors[:, -1] - (vectors[:, -1] @ up) * up; x /= np.linalg.norm(x)
     return np.stack([x, up, np.cross(x, up)])
+
+
+def unproject(depth, intrinsic, w2c):
+    """World points [N,H,W,3] from per-frame depth [N,H,W(,1)], pinhole K [N,3,3] and W2C [N,3,4]."""
+    import numpy as np
+    depth = np.asarray(depth, np.float32).reshape(len(depth), *np.shape(depth)[1:3])
+    _, height, width = depth.shape
+    v, u = np.mgrid[:height, :width].astype(np.float32)
+    rays = np.stack([u, v, np.ones_like(u)], -1) @ np.linalg.inv(np.asarray(intrinsic, np.float32)).transpose(0, 2, 1)[:, None]
+    camera = rays * depth[..., None]
+    rotation, translation = np.asarray(w2c, np.float32)[:, :3, :3], np.asarray(w2c, np.float32)[:, :3, 3]
+    return (camera - translation[:, None, None]) @ rotation[:, None]
 
 
 def floor_height(heights, camera_heights):
@@ -128,9 +142,15 @@ def make_map(args):
     w2c = np.tile(np.eye(4), (len(data['extrinsic_w2c']), 1, 1)); w2c[:, :3, :4] = data['extrinsic_w2c']
     c2w = np.linalg.inv(w2c)
     step = args.pixel_stride
-    points = data['world_points'][:, ::step, ::step].astype(np.float32).reshape(-1, 3)
+    if 'world_points' in data:
+        points = data['world_points'][:, ::step, ::step].astype(np.float32)
+        conf = data['world_points_conf'][:, ::step, ::step].astype(np.float32)
+    else:
+        # Point head absent: unproject depth at full resolution, then subsample (keeps K valid).
+        points = unproject(data['depth'], data['intrinsic'], data['extrinsic_w2c'])[:, ::step, ::step]
+        conf = data['depth_conf'][:, ::step, ::step].astype(np.float32)
+    points, conf = points.reshape(-1, 3), conf.reshape(-1)
     colors = data['images'][:, ::step, ::step].reshape(-1, 3)
-    conf = data['world_points_conf'][:, ::step, ::step].astype(np.float32).reshape(-1)
     # Upstream demo default visualisation threshold; the model's own confidence scale.
     keep = np.isfinite(points).all(1) & (conf > args.conf_threshold)
     points, colors = points[keep], colors[keep]

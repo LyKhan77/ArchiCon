@@ -35,6 +35,18 @@ class LingbotPilotMapTests(unittest.TestCase):
         heights = np.array(cameras)[:, :3, 3] @ basis[1]
         self.assertAlmostEqual(module.floor_height(display[:, 1], heights), 0.0, delta=.03)
 
+    def test_unproject_inverts_projection(self):
+        module = pilot()
+        K = np.array([[[100., 0, 4], [0, 100., 3], [0, 0, 1]]])
+        angle = np.radians(20)
+        R = np.array([[np.cos(angle), 0, np.sin(angle)], [0, 1, 0], [-np.sin(angle), 0, np.cos(angle)]])
+        w2c = np.c_[R, [.5, -.2, 1.0]][None]
+        points = module.unproject(np.full((1, 6, 8, 1), 2.0), K, w2c)[0]
+        camera = points @ R.T + w2c[0, :, 3]
+        self.assertTrue(np.allclose(camera[1, 6], [.04, -.04, 2.0], atol=1e-5))
+        exact = module.unproject(np.full((1, 6, 8, 1), 2.0), K, w2c)[0, 3, 4]
+        self.assertTrue(np.allclose(R @ exact + w2c[0, :, 3], [0, 0, 2.0], atol=1e-5))
+
 
 if __name__ == '__main__':
     unittest.main()
