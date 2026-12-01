@@ -56,7 +56,7 @@ def infer(args):
     count = images.shape[0]
     # Upstream demo rule: every frame is a keyframe up to the 320-frame RoPE range, then a stride.
     # On OOM the interval doubles (upstream memory lever); every frame still gets a prediction.
-    keyframe_interval = 1 if count <= 320 else (count + 319) // 320
+    keyframe_interval = args.keyframe_interval or (1 if count <= 320 else (count + 319) // 320)
     attempts = []
     device = torch.device('cuda')
     dtype = torch.bfloat16 if torch.cuda.get_device_capability()[0] >= 8 else torch.float16
@@ -367,6 +367,7 @@ def main():
     run.add_argument('--gpu', required=True); run.add_argument('--budget-gib', type=float, default=14)
     run.add_argument('--rotate', choices=['auto', 'never'], default='auto', help='auto: rotate portrait frames to keep the full picture')
     run.add_argument('--attention', choices=['auto', 'sdpa'], default='auto', help='auto: FlashInfer, SDPA fallback')
+    run.add_argument('--keyframe-interval', type=int, help='start value; default follows the upstream demo rule')
     draw = sub.add_parser('map'); draw.add_argument('--predictions', required=True); draw.add_argument('--output', required=True)
     draw.add_argument('--pixel-stride', type=int, default=2); draw.add_argument('--conf-threshold', type=float, default=1.5)
     draw.add_argument('--manifest', help='S02 frame_manifest.json; also writes tour-data.json and a points GLB')
