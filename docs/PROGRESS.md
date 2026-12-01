@@ -21,6 +21,20 @@ Atas persetujuan pengguna, folder job, produk `end_product` dan run eksperimen l
 - Per shared frame in `lantai3-pt1-loop`: 19 of the 20 frames agree to 0.01–0.02 median camera steps and ≤ 0.05°. The 20th, `keyframe_000050`, is registered in the large model with a single 3D point, so its pose is unreliable: 10,245 steps and 94.6° off. That one frame broke the old centre-only fit, and it also dominates the reported `center_max_relative` / `orientation_max_degrees` diagnostics. The point gate is unaffected, because the frame contributes at most one correspondence.
 - The re-triangulation, global BA and error-growth check run only in a new `S03_continuity` attempt. That needs a new job; depth then needs GPU confirmation.
 
+**Full job `lantai3-pt1-loop2`** — 1 December 2026, same video and settings as `lantai3-pt1-loop`, branch code. The user confirmed GPU 1.
+
+- `S03_continuity_A001` (CPU, about 1 min after the baseline S03) merged both models into one:
+  - 2857 correspondences: 1905 fit / 952 held out / 1378 inliers.
+  - Median aligned error 0.74 px vs p95 own 2.39 px. Scale 0.587.
+  - After re-triangulation and global BA: mean observation error 0.95 px vs a limit of 1.66 px (inputs 0.92 ± 0.73 and 0.94 ± 0.73 px).
+  - 265 registered images, 21,808 points.
+- The loop check was approved in the dashboard.
+- The first depth attempt failed at once with `Model config missing or unexpectedly large`. The server Hugging Face cache had been cleared during a disk cleanup. DA3-LARGE was re-downloaded at the pinned revision, with byte size and SHA-256 matching the LFS id, and depth `A002` passed on GPU 1.
+- **Result:**
+  - One component (`main`). S06G reports `no_alignment` because there is nothing to join, the same as `lantai3-pt1-e3`; `lantai3-pt1-loop` had two components and `aligned_partial`.
+  - Coverage is 265/306 frames, equal to E3. `lantai3-pt1-loop` had 267.
+  - Delivery is `end_product/lantai3-pt1-loop2/v001`. Visual review (noise against `lantai3-pt1-loop` and E3) is pending with the user.
+
 ## First UI job with the automatic loop check — 30 November 2026
 
 **Job `lantai3-pt1-loop`** was started by the user from the dashboard on `raw_videos/lantai3_part1.MOV`, with `processing.continuity.enabled: true`.
