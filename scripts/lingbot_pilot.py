@@ -51,7 +51,7 @@ def infer(args):
     width, height = Image.open(first).size
     # Upstream 'crop' keeps width and centre-crops height, so portrait frames lose their top and bottom.
     # Rotating portrait frames uses the whole picture; outputs are rotated back below.
-    rotated = height > width
+    rotated = height > width and args.rotate == 'auto'
     images, paths, _ = demo.load_images(image_folder=str(frames), rotate_clockwise_90=rotated)
     count = images.shape[0]
     # Upstream demo rule: every frame is a keyframe up to the 320-frame RoPE range, then a stride.
@@ -363,6 +363,7 @@ def main():
     sub = parser.add_subparsers(dest='action', required=True)
     run = sub.add_parser('infer'); run.add_argument('--frames', required=True); run.add_argument('--output', required=True)
     run.add_argument('--gpu', required=True); run.add_argument('--budget-gib', type=float, default=14)
+    run.add_argument('--rotate', choices=['auto', 'never'], default='auto', help='auto: rotate portrait frames to keep the full picture')
     draw = sub.add_parser('map'); draw.add_argument('--predictions', required=True); draw.add_argument('--output', required=True)
     draw.add_argument('--pixel-stride', type=int, default=2); draw.add_argument('--conf-threshold', type=float, default=1.5)
     draw.add_argument('--manifest', help='S02 frame_manifest.json; also writes tour-data.json and a points GLB')
