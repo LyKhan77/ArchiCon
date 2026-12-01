@@ -193,7 +193,8 @@ Pemulihan PnP generik, masks kaca baru, pergantian kamera/model/backend, semanti
 outputs/jobs/<job>/
   job.json, job-status.json, worker-status.json
   config/{machine.yaml,capture.json,annotations-*.json,tour-config.json}
-  stages/<stage>/<run_id>/                              # attempt immutable
+  stages/<stage>/<run_id>/                              # attempt immutable; `compact` (manual) hapus window_*/ S05 dan PLY kembar GLB S06
+  compaction/compaction-NNN.json                        # catatan compact: path, ukuran, SHA-256, hardlink
   logs/{worker.log,launch.log,<run_id>.log}
   stages.json, events.jsonl, bundle.json, review-bundle.json
   qa/vNNN/{report.json,overview.png,floorplan.png,mobile.png}

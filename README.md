@@ -86,6 +86,17 @@ rtk proxy .venv/bin/python scripts/run_pipeline.py apply-review \
 
 Keputusan ditambahkan dalam versi baru tanpa mengubah byte produk yang direview. Refinement hanya preset S06/S07 tervalidasi, maksimal2ronde×2kandidat, dan berhenti lagi untuk review manual. Pipeline tidak mengarang area yang tidak terekam.
 
+## Ringkas storage server
+
+Setelah job selesai dan delivered, ruang server bisa dibebaskan dari dashboard (**Ringkas storage**) atau CLI:
+
+```bash
+rtk proxy .venv/bin/python scripts/run_pipeline.py compact --job-id ruang_rapat_001 --dry-run
+rtk proxy .venv/bin/python scripts/run_pipeline.py compact --job-id ruang_rapat_001
+```
+
+Yang dihapus hanya depth per window dan PLY yang punya GLB kembar; file identik di-hardlink. Refinement berikutnya menghitung ulang depth dan surface.
+
 ## Device dan resource
 
 Laptop: registrasi, transfer, monitoring, HTML build dan browser QA. Server: audit, kamera, depth, fusion/render/export. Profil ada di `configs/paths.local.yaml`, `configs/paths.server.yaml` dan `configs/pipeline.yaml`.

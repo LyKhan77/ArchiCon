@@ -42,6 +42,16 @@ Bila kamera baseline terpecah menjadi beberapa area, job menjalankan satu run ka
 - Bila run sambung masih menyisakan area yang berbagi frame tetapi tidak tergabung, job memakai kamera baseline tanpa kartu cek loop, supaya mesh tidak bertumpuk dobel.
 - Matikan dengan `continuity.enabled: false` di `configs/pipeline.yaml`. Job dengan baseline satu area, job lama, dan job `--reuse-config` kamera berjalan seperti sebelumnya.
 
+## Ringkas storage
+
+Untuk job yang sudah selesai dan punya `end_product`, tombol **Ringkas storage** di bawah daftar file hasil membebaskan ruang di server.
+
+- Klik dulu menjalankan dry run: konfirmasi menampilkan ukuran depth per window, PLY kembar GLB, file identik (hardlink) dan total. Batal = tidak ada yang berubah.
+- Setuju: file tersebut dihapus atau di-hardlink di server, catatan `compaction/compaction-NNN.json` disimpan, lalu kartu menampilkan `Diringkas: −X GB`.
+- Produk akhir, kamera, depth akhir per frame, GLB, render, laporan dan semua salinan lokal tidak disentuh.
+- Refinement atau resume job itu sesudahnya menghitung ulang depth (GPU, perlu konfirmasi) dan surface.
+- CLI: `rtk proxy .venv/bin/python scripts/run_pipeline.py compact --job-id JOB --dry-run`, lalu tanpa `--dry-run`.
+
 ## Video demo
 
 MP4 demo dibuat dari job yang sudah selesai; tidak ada stage yang dijalankan ulang dan tidak memakai GPU.

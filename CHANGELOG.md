@@ -4,6 +4,14 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 
 ## [Unreleased]
 
+### Storage compaction for finished jobs — 2026-12-01
+
+- `run_pipeline.py compact --job-id JOB [--dry-run]` and the dashboard button **Ringkas storage** free server space on a completed, delivered job. The user picks the job; nothing runs automatically.
+- In the latest passed attempt of each stage it removes the depth window predictions (`S05_depth_*/window_*/`) and every PLY mesh that has a same-stem GLB (`S06_surface_*`). Identical files across attempts are hardlinked after a fresh SHA-256 check. S03 undistorted images, final per-frame depth, GLB meshes, renders, reports, failed attempts and everything local stay.
+- The job's server `worker.lock` is held during the change. `outputs/jobs/JOB/compaction/compaction-NNN.json` records every removed path with its size and SHA-256, the hardlinked groups and the bytes freed; a copy is kept in the local job folder and the dashboard shows `Diringkas: −X GB`.
+- A later resume or refinement recomputes the compacted S05/S06 attempts automatically (S05 on GPU), because stage reuse requires every recorded artifact. The dashboard dry run lists the bytes per class before the user confirms.
+- The code is synced to the server before each compaction, and `.sync-files` lists the new module.
+
 ### Adaptive camera-model merge — 2026-11-30
 
 - `--merge-shared-models` no longer fits Sim(3) on shared camera centres. It pairs the 3D points that shared keypoints see in both models, seeds the fit with least-median-of-squares, then refits on 3-sigma MAD inliers. Shared frames on a straight path no longer block a merge.
