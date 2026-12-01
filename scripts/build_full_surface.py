@@ -17,6 +17,14 @@ STAGE='full_surface'
 WEIGHTS_SHA256='a79551df90c79834bcd3bb3845ef9d966b5449a3a9b2833ae8404778ca5d65d2'
 
 
+def rss_log(phase):
+    """Current and peak host RSS in the stage log, so a budget stop names its phase."""
+    current=0
+    if Path('/proc/self/status').exists():
+        current=next((int(x.split()[1])*1024 for x in Path('/proc/self/status').read_text().splitlines() if x.startswith('VmRSS:')),0)
+    print(f'RSS {phase}: current {current/2**30:.2f} GiB, peak {check_rss()/2**30:.2f} GiB',flush=True)
+
+
 def filter_frames(inputs,run,detect_people,confidence_quantile=.02,neighbor_count=8,device='cpu'):
     """Retain only all-frame boolean bases; stream source and one neighbor at a time."""
     import numpy as np
@@ -168,6 +176,7 @@ def execute(root,run,args):
     write_json(run/'manifest.json',manifest)
     detect=detector_callback(inputs,weights)
     filter_report=filter_frames(inputs,run,detect,args.confidence_quantile,neighbor_count,device);del detect
+    rss_log('after filter')
     import gc
     gc.collect();check_rss()
     # Parameters use the same spatial baseline for both surfaces, never per-mode tuning.
@@ -202,11 +211,11 @@ def execute(root,run,args):
             meshes[name]=dict(status='skipped_by_request');continue
         print(f'Integrating {name}: {len(inputs["frames"])} production frames in fixed component world',flush=True)
         frames=iter_filtered(inputs,run,filter_report,mask_key)
-        mesh=(integrate_mesh_gpu(frames,**settings) if device=='cuda' else integrate_mesh(frames,**settings));check_rss()
+        mesh=(integrate_mesh_gpu(frames,**settings) if device=='cuda' else integrate_mesh(frames,**settings));rss_log(f'after {name} integration')
         if name=='strict' and (not len(mesh.vertices) or not len(mesh.triangles)):
             meshes[name]=dict(status='empty',vertex_count=len(mesh.vertices),triangle_count=len(mesh.triangles))
         else:
-            meshes[name]=dict(status='mesh_passed',**export_mesh(mesh,run,name))
+            meshes[name]=dict(status='mesh_passed',**export_mesh(mesh,run,name));rss_log(f'after {name} export')
             if not any(row['file'].endswith('.glb') for row in meshes[name]['artifacts']):
                 raise ValueError(f'{name} GLB export required')
         del mesh;gc.collect()
