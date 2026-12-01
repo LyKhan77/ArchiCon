@@ -46,6 +46,11 @@ class ReviewTests(unittest.TestCase):
         self.assertTrue(all('camera' not in x['processing'] for x in candidates))
         with self.assertRaises(ValueError):refinement_presets('download_new_model')
 
+    def test_stricter_filter_keeps_the_job_surface_resolution(self):
+        stricter=next(p for p in refinement_presets('compare_filter_candidates') if p['id']=='filter_stricter')
+        self.assertNotIn('voxel_divisor',stricter['processing'])
+        self.assertGreater(stricter['processing']['confidence_quantile'],.02)
+
     def test_manual_review_binds_actual_evidence_and_rejects_stale_image(self):
         import json
         with TemporaryDirectory() as temporary:

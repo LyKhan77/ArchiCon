@@ -79,7 +79,7 @@ def validate_review(value,*,job_id,component_ids,evidence,review_round=None,cand
 
 def refinement_presets(action):
     if action=='compare_filter_candidates':
-        return [dict(id='filter_stricter',start_stage='S06',processing=dict(confidence_quantile=.05,voxel_divisor=80,sdf_voxels=6)),
+        return [dict(id='filter_stricter',start_stage='S06',processing=dict(confidence_quantile=.05,sdf_voxels=6)),  # keeps the job's voxel divisor
                 dict(id='surface_coarser',start_stage='S06',processing=dict(confidence_quantile=.02,voxel_divisor=60,sdf_voxels=8))]
     if action=='adjust_viewer_mesh':
         return [dict(id='viewer_detail',start_stage='S07',processing=dict(viewer_voxel_divisor=650)),
