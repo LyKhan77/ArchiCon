@@ -51,8 +51,17 @@ def infer(args):
     width, height = Image.open(first).size
     # Upstream 'crop' keeps width and centre-crops height, so portrait frames lose their top and bottom.
     # Rotating portrait frames uses the whole picture; outputs are rotated back below.
-    rotated = height > width and args.rotate == 'auto'
-    images, paths, _ = demo.load_images(image_folder=str(frames), rotate_clockwise_90=rotated)
+    # Measured on lantai3-pt1-loop2: rotated portrait input makes depth 3-5x less consistent between frames.
+    rotated = height > width and args.preprocess == 'rotate'
+    if args.preprocess == 'upright' and height > width:
+        # Whole upright frame, longer side 518 and both sides multiples of the 14-pixel patch.
+        import torch
+        paths = sorted(str(p) for p in frames.iterdir() if p.suffix.lower() in ('.jpg', '.png'))
+        size = (max(14, round(518 * width / height / 14) * 14), 518)
+        images = torch.stack([torch.from_numpy(np.asarray(Image.open(p).convert('RGB').resize(size, Image.Resampling.BICUBIC)))
+                              .permute(2, 0, 1).float() / 255 for p in paths])
+    else:
+        images, paths, _ = demo.load_images(image_folder=str(frames), rotate_clockwise_90=rotated)
     count = images.shape[0]
     # Upstream demo rule: every frame is a keyframe up to the 320-frame RoPE range, then a stride.
     # On OOM the interval doubles (upstream memory lever); every frame still gets a prediction.
@@ -115,7 +124,7 @@ def infer(args):
     np.savez(out / 'predictions.npz', **arrays)
     report = dict(stage='lingbot_pilot_infer', checkpoint=CHECKPOINT, frames=args.frames, frame_count=count,
                   image_size=list(rgb.shape[1:3]), mode='streaming', keyframe_interval=keyframe_interval, oom_attempts=attempts, dtype=str(dtype),
-                  attention=attention, rotated_clockwise_90=rotated, source_size=[width, height], inference_seconds=round(seconds, 1), gpu_peak_reserved_gib=round(peak, 2),
+                  attention=attention, preprocess=args.preprocess, rotated_clockwise_90=rotated, source_size=[width, height], inference_seconds=round(seconds, 1), gpu_peak_reserved_gib=round(peak, 2),
                   gpu_budget_gib=args.budget_gib, within_budget=peak <= args.budget_gib,
                   scale='arbitrary (not metric)', intrinsics='predicted', saved=sorted(arrays))
     (out / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
@@ -365,7 +374,8 @@ def main():
     sub = parser.add_subparsers(dest='action', required=True)
     run = sub.add_parser('infer'); run.add_argument('--frames', required=True); run.add_argument('--output', required=True)
     run.add_argument('--gpu', required=True); run.add_argument('--budget-gib', type=float, default=14)
-    run.add_argument('--rotate', choices=['auto', 'never'], default='auto', help='auto: rotate portrait frames to keep the full picture')
+    run.add_argument('--preprocess', choices=['crop', 'rotate', 'upright'], default='crop',
+                     help='crop: upstream default; rotate: portrait turned 90 degrees; upright: whole frame resized')
     run.add_argument('--attention', choices=['auto', 'sdpa'], default='auto', help='auto: FlashInfer, SDPA fallback')
     run.add_argument('--keyframe-interval', type=int, help='start value; default follows the upstream demo rule')
     draw = sub.add_parser('map'); draw.add_argument('--predictions', required=True); draw.add_argument('--output', required=True)
