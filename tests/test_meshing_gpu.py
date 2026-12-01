@@ -1,0 +1,34 @@
+import importlib.util
+import unittest
+
+import numpy as np
+
+from room_reconstruction.meshing import integrate_mesh, integrate_mesh_gpu
+
+HAS_OPEN3D = importlib.util.find_spec('open3d') is not None
+
+
+def plane_frames(count=6):
+    K = np.array([[60., 0, 39.5], [0, 60., 29.5], [0, 0, 1]])
+    for i in range(count):
+        w2c = np.eye(4); w2c[0, 3] = -0.05 * i
+        rgb = np.zeros((60, 80, 3), np.uint8); rgb[..., 0] = 200; rgb[..., 1] = 100
+        yield dict(depth=np.full((60, 80), 2.0, np.float32), processed_rgb=rgb, K=K, w2c=w2c), np.ones((60, 80), bool)
+
+
+@unittest.skipUnless(HAS_OPEN3D, 'Open3D is only installed in the server geometry runtime')
+class GpuMeshingTests(unittest.TestCase):
+    def test_gpu_plane_matches_cpu_surface(self):
+        import open3d as o3d
+        device = 'CUDA:0' if o3d.core.cuda.is_available() else 'CPU:0'
+        gpu = integrate_mesh_gpu(plane_frames(), .02, .08, 4.0, device=device)
+        cpu = integrate_mesh(plane_frames(), .02, .08, 4.0)
+        vertices = np.asarray(gpu.vertices)
+        self.assertGreater(len(gpu.triangles), 100)
+        self.assertLess(float(np.abs(vertices[:, 2] - 2.0).max()), .02)
+        np.testing.assert_allclose(np.asarray(gpu.vertex_colors).mean(0), [200 / 255, 100 / 255, 0], atol=.02)
+        self.assertLess(abs(len(gpu.vertices) - len(cpu.vertices)) / len(cpu.vertices), .35)
+
+
+if __name__ == '__main__':
+    unittest.main()

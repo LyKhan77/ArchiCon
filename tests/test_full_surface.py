@@ -4,6 +4,7 @@ import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from contextlib import contextmanager
 from unittest.mock import patch
 from types import SimpleNamespace
 
@@ -12,6 +13,22 @@ import numpy as np
 from room_reconstruction import full_surface
 from room_reconstruction.depth_da3 import expected_resize
 from room_reconstruction.provenance import sha256_file
+
+
+@contextmanager
+def without_heavy_modules():
+    """Hide torch/open3d imported by other tests in this process, so the import-order guard sees a fresh worker.
+
+    Only the hidden entries are restored afterwards; modules first imported inside the block stay loaded.
+    """
+    import sys
+    hidden = {name: module for name, module in sys.modules.items() if name.split('.')[0] in ('torch', 'open3d', 'torchvision')}
+    for name in hidden:
+        del sys.modules[name]
+    try:
+        yield
+    finally:
+        sys.modules.update(hidden)
 
 
 class FullSurfaceTests(unittest.TestCase):
@@ -144,7 +161,7 @@ class FullSurfaceTests(unittest.TestCase):
             imports.append(name);return original(name,*args,**kwargs)
         with TemporaryDirectory() as tmp:
             root=Path(tmp)
-            with patch.object(cli.sys,'prefix',str(root/'.venv-geometry')), \
+            with patch.object(cli.sys,'prefix',str(root/'.venv-geometry')), without_heavy_modules(), \
                     patch.object(cli,'cpu_guard',side_effect=ValueError('fresh gate failed')), \
                     patch.object(builtins,'__import__',side_effect=record):
                 with self.assertRaisesRegex(ValueError,'fresh gate failed'):
@@ -210,8 +227,8 @@ class FullSurfaceTests(unittest.TestCase):
             weights.parent.mkdir(parents=True);weights.write_bytes(b'local test checkpoint')
             run=root/'outputs/surface';run.mkdir()
             args=SimpleNamespace(depth_run='depth',camera_component=component,annotations=str(annotations.relative_to(root)),
-                confidence_quantile=.02,voxel_divisor=100,sdf_voxels=8,skip_strict=False,run_id='surface')
-            with patch.object(cli.sys,'prefix',str(root/'.venv-geometry')), \
+                confidence_quantile=.02,voxel_divisor=100,sdf_voxels=8,skip_strict=False,run_id='surface',device='cpu')
+            with patch.object(cli.sys,'prefix',str(root/'.venv-geometry')), without_heavy_modules(), \
                     patch.object(cli,'cpu_guard',return_value=dict(resource_ready=True)), \
                     patch.object(cli,'WEIGHTS_SHA256',sha256_file(weights)), \
                     patch.object(cli,'detector_callback',return_value=lambda index:[]), \

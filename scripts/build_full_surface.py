@@ -17,11 +17,12 @@ STAGE='full_surface'
 WEIGHTS_SHA256='a79551df90c79834bcd3bb3845ef9d966b5449a3a9b2833ae8404778ca5d65d2'
 
 
-def filter_frames(inputs,run,detect_people,confidence_quantile=.02):
+def filter_frames(inputs,run,detect_people,confidence_quantile=.02,neighbor_count=8,device='cpu'):
     """Retain only all-frame boolean bases; stream source and one neighbor at a time."""
     import numpy as np
     from room_reconstruction.full_surface import load_depth,nearest_neighbors,coverage_masks,UNITS
-    from room_reconstruction.filtering import spatial_masks,view_evidence
+    from room_reconstruction.filtering import spatial_masks
+    from room_reconstruction.multiview_gpu import pair_evidence
     from room_reconstruction.semantic_masks import annotation_mask
     started=time.monotonic();directory=run/'filtered';directory.mkdir()
     semantic=run/'semantic';semantic.mkdir();bases=[];records=[]
@@ -47,10 +48,12 @@ def filter_frames(inputs,run,detect_people,confidence_quantile=.02):
     for index,row in enumerate(records):
         check_rss();source=load_depth(inputs,index);source['valid']=bases[index]
         support=np.zeros(inputs['shape'],np.uint16);contradictions=np.zeros_like(support);occluded=np.zeros_like(support)
-        unknown=np.zeros_like(support);neighbors=nearest_neighbors(inputs['frames'],index,4)
+        unknown=np.zeros_like(support);neighbors=nearest_neighbors(inputs['frames'],index,neighbor_count);pairs=[]
         for other in neighbors:
             target=load_depth(inputs,other);target['valid']=bases[other]
-            evidence=view_evidence(source,target,.12)
+            # Tolerance from this pair's own residuals (3 robust sigma), not a fixed percentage.
+            evidence=pair_evidence(source,target,device)
+            pairs.append(dict(frame_id=inputs['frames'][other]['frame_id'],tolerance=evidence['tolerance'],overlap=evidence['overlap']))
             support+=evidence['support'];contradictions+=evidence['contradiction']
             occluded+=evidence['occluded'];unknown+=evidence['unknown']
             del target,evidence
@@ -60,7 +63,7 @@ def filter_frames(inputs,run,detect_people,confidence_quantile=.02):
             np.savez_compressed(stream,base_mask=bases[index],**masks,support=support,
                 contradictions=contradictions,occluded=occluded,unknown_neighbor_count=unknown)
         row.update(file=str(path.relative_to(run)),sha256=sha256_file(path),size_bytes=path.stat().st_size,
-            neighbor_frame_ids=[inputs['frames'][j]['frame_id'] for j in neighbors])
+            neighbor_frame_ids=[inputs['frames'][j]['frame_id'] for j in neighbors],neighbor_evidence=pairs)
         row['counts'].update(strict=int(masks['strict_mask'].sum()),coverage=int(masks['coverage_mask'].sum()),
             uncertain=int(masks['uncertain_mask'].sum()),supported=int((bases[index]&(support>0)).sum()),
             contradicted=int((bases[index]&(contradictions>0)).sum()),unsupported=int((bases[index]&(support==0)).sum()),
@@ -73,8 +76,9 @@ def filter_frames(inputs,run,detect_people,confidence_quantile=.02):
     report=dict(stage='full_surface_filter',status='filter_passed',frame_count=len(records),frames=records,
         camera_component=inputs['camera_component'],depth_run=inputs['depth_run'],units=UNITS,
         counts={key:sum(row['counts'][key] for row in records) for key in records[0]['counts']},
-        settings=dict(confidence_quantile=confidence_quantile,edge_relative=.08,nearest_time_neighbors=4,
-            relative_tolerance=.12,strict='base & (support >= 1) & (support >= contradictions)',
+        settings=dict(confidence_quantile=confidence_quantile,edge_relative=.08,nearest_time_neighbors=neighbor_count,
+            relative_tolerance='adaptive per pair: 3 x 1.4826 x MAD of relative residuals; pairs under 500 observed pixels give unknown',
+            evidence_device=device,strict='base & (support >= 1) & (support >= contradictions)',
             coverage='base & (support >= contradictions)',uncertain='base & (support == 0) & (contradictions == 0)'),
         mask_complete=False,elapsed_seconds=time.monotonic()-started,
         limitations=['Person boxes and reviewed glazing polygons may miss small, hidden, or uncertain semantic regions.',
@@ -125,14 +129,25 @@ def execute(root,run,args):
     started=time.monotonic();root=Path(root).resolve()
     if Path(sys.prefix).resolve()!=root/'.venv-geometry':raise ValueError('Use isolated .venv-geometry/bin/python')
     if any(name in sys.modules for name in ('torch','open3d')):raise ValueError('Heavy library imported before CPU resource gate')
-    os.environ['CUDA_VISIBLE_DEVICES']=''
+    requested=getattr(args,'device','auto')
+    if requested=='cpu':os.environ['CUDA_VISIBLE_DEVICES']=''
     for name in ('OMP_NUM_THREADS','MKL_NUM_THREADS','OPENBLAS_NUM_THREADS','NUMEXPR_NUM_THREADS'):os.environ[name]='4'
     os.environ.update(HF_HUB_OFFLINE='1',TRANSFORMERS_OFFLINE='1',PYTHONDONTWRITEBYTECODE='1')
     sys.dont_write_bytecode=True
     resources=cpu_guard(run);check_rss()
     import numpy as np
     from room_reconstruction.full_surface import prepare_inputs,scene_parameters,UNITS
-    from room_reconstruction.meshing import integrate_mesh
+    from room_reconstruction.meshing import integrate_mesh,integrate_mesh_gpu
+    cuda=False
+    if requested!='cpu':
+        try:
+            import torch
+            cuda=torch.cuda.is_available()
+        except ImportError:
+            cuda=False
+    device='cuda' if cuda else 'cpu'
+    if requested=='cuda' and not cuda:raise ValueError('CUDA requested for S06 but unavailable')
+    neighbor_count=getattr(args,'multiview_neighbors',8)
     if np.__version__!='1.26.4':raise ValueError('Validated NumPy 1.26.4 required')
     version=importlib.metadata.version('open3d')
     if version!='0.19.0':raise ValueError(f'Validated Open3D 0.19.0 required; found {version}')
@@ -152,7 +167,7 @@ def execute(root,run,args):
         detector_weights_sha256=WEIGHTS_SHA256,cpu_threads=4,geometry_accuracy_validated=False)
     write_json(run/'manifest.json',manifest)
     detect=detector_callback(inputs,weights)
-    filter_report=filter_frames(inputs,run,detect,args.confidence_quantile);del detect
+    filter_report=filter_frames(inputs,run,detect,args.confidence_quantile,neighbor_count,device);del detect
     import gc
     gc.collect();check_rss()
     # Parameters use the same spatial baseline for both surfaces, never per-mode tuning.
@@ -186,7 +201,8 @@ def execute(root,run,args):
         if name=='strict' and args.skip_strict:
             meshes[name]=dict(status='skipped_by_request');continue
         print(f'Integrating {name}: {len(inputs["frames"])} production frames in fixed component world',flush=True)
-        mesh=integrate_mesh(iter_filtered(inputs,run,filter_report,mask_key),**settings);check_rss()
+        frames=iter_filtered(inputs,run,filter_report,mask_key)
+        mesh=(integrate_mesh_gpu(frames,**settings) if device=='cuda' else integrate_mesh(frames,**settings));check_rss()
         if name=='strict' and (not len(mesh.vertices) or not len(mesh.triangles)):
             meshes[name]=dict(status='empty',vertex_count=len(mesh.vertices),triangle_count=len(mesh.triangles))
         else:
@@ -200,6 +216,8 @@ def execute(root,run,args):
             raise ValueError('Filter or semantic artifact changed during fusion')
     return dict(stage=STAGE,status='mesh_passed',frame_count=len(inputs['frames']),camera_component=inputs['camera_component'],
         depth_run=args.depth_run,meshes=meshes,primary_mesh='coverage',parameters=parameters,units=UNITS,
+        backend=dict(evidence=device,tsdf='Open3D VoxelBlockGrid CUDA:0' if device=='cuda' else 'Open3D ScalableTSDFVolume CPU',
+            multiview_neighbors=neighbor_count,process_res=inputs['process_res']),
         frames=filter_report['frames'],counts=filter_report['counts'],filter_checkpoint='filtered',
         semantic_mask_complete=False,geometry_accuracy_validated=False,full_pipeline_ready=False,
         component_policy='All components retained; no smoothing, hole filling, or component pruning',
@@ -216,6 +234,8 @@ def main(argv=None):
     parser.add_argument('--confidence-quantile',type=float,default=.02)
     parser.add_argument('--voxel-divisor',type=float,default=100);parser.add_argument('--sdf-voxels',type=float,default=8)
     parser.add_argument('--skip-strict',action='store_true',help='Skip optional strict comparison surface')
+    parser.add_argument('--multiview-neighbors',type=int,default=8,help='nearest-in-time neighbours checked per frame')
+    parser.add_argument('--device',choices=['auto','cuda','cpu'],default='auto',help='evidence and TSDF device; auto uses CUDA when available')
     args=parser.parse_args(argv)
     if not 0<=args.confidence_quantile<1:parser.error('--confidence-quantile must be in [0,1)')
     if not 0<args.voxel_divisor<float('inf') or not 1<args.sdf_voxels<float('inf'):

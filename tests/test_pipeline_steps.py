@@ -496,7 +496,8 @@ class PipelineStepsTests(unittest.TestCase):
             self.assertEqual(len(calls), 6)
             self.assertEqual([c[0] for c in calls], ['S02_audit', 'S03_camera', 'S05_depth_main',
                                                     'S06_surface_main', 'S06R_render_main', 'S07_tour'])
-            self.assertEqual([c[0] for c in calls if c[4].get('gpu')], ['S05_depth_main'])
+            self.assertEqual([c[0] for c in calls if c[4].get('gpu')], ['S05_depth_main', 'S06_surface_main'])
+            self.assertEqual(calls[3][3][calls[3][3].index('--multiview-neighbors')+1], '8')
             self.assertEqual(calls[1][2]['matching'],'exhaustive')
             camera_command=calls[1][3]
             self.assertEqual(camera_command[camera_command.index('--matching')+1],'exhaustive')

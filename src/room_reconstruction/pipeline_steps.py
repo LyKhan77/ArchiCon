@@ -549,9 +549,10 @@ def run_server(root, job_dir, job, runner):
                 params = dict(depth_run=row['depth_run'], camera_component=row['camera_component'],
                               annotations=str(annotations.relative_to(root)),
                               voxel_divisor=processing.get('voxel_divisor', 80), sdf_voxels=processing.get('sdf_voxels', 8),
-                              confidence_quantile=processing.get('confidence_quantile', .02))
+                              confidence_quantile=processing.get('confidence_quantile', .02),
+                              multiview_neighbors=int(processing.get('multiview_neighbors', 8)))
                 surface = _component_stage(runner, 'S06_surface_' + row['id'], [_run(root, row['depth_run']), component, annotations],
-                                     params, stage_command(root, 'surface', **params), expected=('report.json',), **common)
+                                     params, stage_command(root, 'surface', **params), gpu=True, expected=('report.json',), **common)
                 row['surface_run'] = surface.name
             _data_call(_validate_surface, root, row)
             stage = 'S06R_render'

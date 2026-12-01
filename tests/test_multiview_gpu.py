@@ -7,6 +7,10 @@ from room_reconstruction.filtering import view_evidence
 from room_reconstruction.multiview_gpu import adaptive_tolerance
 
 HAS_TORCH = importlib.util.find_spec('torch') is not None
+HAS_CUDA = False
+if HAS_TORCH:
+    import torch
+    HAS_CUDA = torch.cuda.is_available()
 
 
 def frame(depth, shift=0.0, noise=0.0, seed=0):
@@ -33,7 +37,18 @@ class AdaptiveToleranceTests(unittest.TestCase):
         self.assertGreater(tolerance, 0)
 
 
-@unittest.skipUnless(HAS_TORCH, 'torch is only installed in the server geometry runtime')
+class NumpyFallbackTests(unittest.TestCase):
+    def test_numpy_path_matches_cpu_evidence_at_fixed_tolerance(self):
+        from room_reconstruction.multiview_gpu import _numpy_evidence
+        for source, target in [(frame(2), frame(2, -.3)), (frame(4), frame(2)), (frame(2), frame(4)),
+                               (frame(2, noise=.05, seed=1), frame(2, -.2, noise=.05, seed=2))]:
+            cpu = view_evidence(source, target, .12)
+            fallback = _numpy_evidence(source, target, .12, 500)
+            for key in ('support', 'occluded', 'contradiction', 'unknown'):
+                np.testing.assert_array_equal(fallback[key], cpu[key], err_msg=key)
+
+
+@unittest.skipUnless(HAS_CUDA, 'GPU evidence needs torch with CUDA (server geometry runtime)')
 class PairEvidenceTests(unittest.TestCase):
     def test_matches_cpu_evidence_at_fixed_tolerance(self):
         from room_reconstruction.multiview_gpu import pair_evidence
@@ -41,7 +56,7 @@ class PairEvidenceTests(unittest.TestCase):
                  (frame(2, noise=.05, seed=1), frame(2, -.2, noise=.05, seed=2))]
         for source, target in cases:
             cpu = view_evidence(source, target, .12)
-            gpu = pair_evidence(source, target, 'cpu', tolerance=.12)
+            gpu = pair_evidence(source, target, 'cuda', tolerance=.12)
             for key in ('support', 'occluded', 'contradiction', 'unknown'):
                 np.testing.assert_array_equal(gpu[key], cpu[key], err_msg=key)
 
@@ -49,15 +64,15 @@ class PairEvidenceTests(unittest.TestCase):
         from room_reconstruction.multiview_gpu import pair_evidence
         source, target = frame(2, noise=.002, seed=1), frame(2, -.2, noise=.002, seed=2)
         target['depth'][:, :20] *= 1.1  # a 10% wrong patch passes 12% but not the adaptive tolerance
-        loose = pair_evidence(source, target, 'cpu', tolerance=.12)
-        tight = pair_evidence(source, target, 'cpu', min_overlap=50)
+        loose = pair_evidence(source, target, 'cuda', tolerance=.12)
+        tight = pair_evidence(source, target, 'cuda', min_overlap=50)
         self.assertLess(tight['tolerance'], .05)
         self.assertGreater(int(tight['occluded'].sum() + tight['contradiction'].sum()),
                            int(loose['occluded'].sum() + loose['contradiction'].sum()))
 
     def test_no_overlap_is_unknown_without_tolerance(self):
         from room_reconstruction.multiview_gpu import pair_evidence
-        result = pair_evidence(frame(2), frame(2, 100.0), 'cpu')
+        result = pair_evidence(frame(2), frame(2, 100.0), 'cuda')
         self.assertIsNone(result['tolerance'])
         self.assertTrue(result['unknown'].all())
 
