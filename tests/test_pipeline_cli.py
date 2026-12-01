@@ -145,4 +145,47 @@ class PipelineCLITests(unittest.TestCase):
             self.assertEqual(candidate_job['reuse'].get('failed_components'),bundle['failed_components'])
 
 
+class CompactCommandTests(unittest.TestCase):
+    def setUp(self):
+        from room_reconstruction.pipeline_layout import create_job_dir, reserve_run
+        from room_reconstruction.provenance import sha256_file
+        self.temp = TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve(); self.directory = create_job_dir(self.root, 'job')
+        self.job = dict(job_id='job', layout_version=2, delivery_root='end_product', transport={'mode': 'local'})
+        atomic_json(self.directory / 'job.json', self.job)
+        run = reserve_run(self.root, self.directory, 'S06_surface_main', 'job_S06_A001'); run.mkdir(parents=True)
+        (run / 'strict.ply').write_bytes(b'p' * 40); (run / 'strict.glb').write_bytes(b'g' * 20)
+        self.ply = run / 'strict.ply'
+        atomic_json(self.directory / 'stages.json', {'S06_surface_main': [dict(run_id=run.name, status='passed',
+            artifacts={n: sha256_file(run / n) for n in ('strict.ply', 'strict.glb')})]})
+        atomic_json(self.directory / 'job-status.json', dict(execution_status='completed', review_status='pending'))
+        (self.root / 'end_product/job').mkdir(parents=True); (self.root / 'end_product/job/latest.json').write_text('{}')
+
+    def test_compact_requires_completed_delivered_job(self):
+        from room_reconstruction.pipeline_cli import compact_job
+        message = 'Compact requires a completed, delivered job'
+        atomic_json(self.directory / 'job-status.json', dict(execution_status='running'))
+        with self.assertRaisesRegex(ValueError, message): compact_job(self.root, self.job, dry_run=True)
+        atomic_json(self.directory / 'job-status.json', dict(execution_status='completed', refinement_pending={'x': 1}))
+        with self.assertRaisesRegex(ValueError, message): compact_job(self.root, self.job, dry_run=True)
+        atomic_json(self.directory / 'job-status.json', dict(execution_status='completed'))
+        (self.root / 'end_product/job/latest.json').unlink()
+        with self.assertRaisesRegex(ValueError, message): compact_job(self.root, self.job, dry_run=True)
+        self.assertTrue(self.ply.is_file())
+
+    def test_compact_dry_run_returns_plan_without_changes(self):
+        from room_reconstruction.pipeline_cli import compact_job
+        plan = compact_job(self.root, self.job, dry_run=True)
+        self.assertEqual(plan['bytes']['total'], 40); self.assertTrue(self.ply.is_file())
+        self.assertFalse((self.directory / 'compaction').exists())
+
+    def test_compact_writes_record_and_cli_prints_it(self):
+        from io import StringIO
+        with patch('sys.stdout', new=StringIO()) as out:
+            self.assertEqual(main(self.root, ['compact', '--job-id', 'job']), 0)
+        printed = json.loads(out.getvalue())
+        self.assertEqual(printed['record_path'], 'outputs/jobs/job/compaction/compaction-001.json')
+        self.assertTrue((self.root / printed['record_path']).is_file()); self.assertFalse(self.ply.exists())
+
+
 if __name__=='__main__':unittest.main()

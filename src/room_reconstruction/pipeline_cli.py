@@ -164,6 +164,27 @@ print(p.read_text() if p.exists() else json.dumps({'execution_status':'queued'})
     return json.loads(remote_call(job,code,job['job_id']))
 
 
+def compact_job(root,job,*,dry_run):
+    """Plan (dry run) or apply server-side compaction of a finished, delivered job; keep a local copy of the record."""
+    root=Path(root).resolve();directory=job_dir(root,job['job_id'])
+    state=json.loads((directory/'job-status.json').read_text())
+    latest=root/job.get('delivery_root','end_product')/job['job_id']/'latest.json'
+    if state.get('execution_status')!='completed' or state.get('refinement_pending') or not latest.is_file():
+        raise ValueError('Compact requires a completed, delivered job')
+    if job.get('transport',{}).get('mode','local')=='local':
+        from .compaction import apply_compaction,plan_compaction
+        return plan_compaction(root,job['job_id']) if dry_run else apply_compaction(root,job['job_id'])
+    code='''import sys,json,pathlib
+from room_reconstruction.compaction import apply_compaction,plan_compaction
+root=pathlib.Path(sys.argv[1]);action=plan_compaction if sys.argv[3]=='plan' else apply_compaction
+print(json.dumps(action(root,sys.argv[2])))
+'''
+    result=json.loads(remote_call(job,code,job['job_id'],'plan' if dry_run else 'apply'))
+    if result.get('record'):
+        atomic_json(directory/'compaction'/result['record'],{k:v for k,v in result.items() if k not in ('record','record_path')})
+    return result
+
+
 def obtain_bundle(root,job):
     root=Path(root);directory=job_dir(root,job['job_id'])
     code="import sys,pathlib;print((job_dir(pathlib.Path(sys.argv[1]),sys.argv[2])/'bundle.json').read_text())"
@@ -366,10 +387,11 @@ def main(root,argv=None):
     run.add_argument('--machine-config',default='configs/paths.server.yaml');run.add_argument('--pipeline-config',default='configs/pipeline.yaml')
     run.add_argument('--ssh-target');run.add_argument('--local-worker',action='store_true');run.add_argument('--reuse-config');run.add_argument('--detach',action='store_true')
     run.add_argument('--profile',choices=['room-tour'],default='room-tour');run.add_argument('--review-agent',choices=['manual'],default='manual')
-    for name in ('plan','status','resume','prepare-review','apply-review','repackage','loop-check'):
+    for name in ('plan','status','resume','prepare-review','apply-review','repackage','loop-check','compact'):
         command=sub.add_parser(name);command.add_argument('--job-id',required=True)
         if name=='apply-review':command.add_argument('--review-file',required=True)
         if name=='loop-check':command.add_argument('--decision',required=True,choices=['approved','rejected'])
+        if name=='compact':command.add_argument('--dry-run',action='store_true')
     args=parser.parse_args(argv)
     try:
         if args.action=='run':
@@ -386,6 +408,7 @@ def main(root,argv=None):
             print(json.dumps(state,indent=2));return 0
         with FileLock(directory/'controller.lock'):
             if args.action=='apply-review':return apply_manual_review(root,job,args.review_file)
+            if args.action=='compact':print(json.dumps(compact_job(root,job,dry_run=args.dry_run),indent=2));return 0
             if args.action=='loop-check':
                 from .pipeline_continuity import record_loop_decision
                 record_loop_decision(root,job,args.decision);print('Keputusan tersimpan; jalankan resume');return 0
