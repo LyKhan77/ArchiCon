@@ -48,8 +48,10 @@ def infer(args):
     out.mkdir(parents=True)
     images, paths, _ = demo.load_images(image_folder=str(frames))
     count = images.shape[0]
-    # Same rule as the upstream demo: every frame is a keyframe up to the 320-frame RoPE range, then a stride.
+    # Upstream demo rule: every frame is a keyframe up to the 320-frame RoPE range, then a stride.
+    # On OOM the interval doubles (upstream memory lever); every frame still gets a prediction.
     keyframe_interval = 1 if count <= 320 else (count + 319) // 320
+    attempts = []
     options = argparse.Namespace(mode='streaming', image_size=518, patch_size=14, enable_3d_rope=True, max_frame_num=1024,
                                  kv_cache_sliding_window=64, num_scale_frames=8, use_sdpa=True,
                                  camera_num_iterations=4, model_path=checkpoint)
@@ -57,10 +59,22 @@ def infer(args):
     model = demo.load_model(options, device)
     dtype = torch.bfloat16 if torch.cuda.get_device_capability()[0] >= 8 else torch.float16
     model.aggregator = model.aggregator.to(dtype=dtype)
-    torch.cuda.reset_peak_memory_stats(); start = time.monotonic()
-    with torch.no_grad(), torch.amp.autocast('cuda', dtype=dtype):
-        predictions = model.inference_streaming(images.to(device), num_scale_frames=8, keyframe_interval=keyframe_interval,
-                                                output_device=torch.device('cpu'))
+    while True:
+        torch.cuda.empty_cache(); torch.cuda.reset_peak_memory_stats(); start = time.monotonic()
+        try:
+            # Images stay on CPU; the model moves one frame at a time.
+            with torch.no_grad(), torch.amp.autocast('cuda', dtype=dtype):
+                predictions = model.inference_streaming(images, num_scale_frames=8, keyframe_interval=keyframe_interval,
+                                                        output_device=torch.device('cpu'))
+            break
+        except torch.OutOfMemoryError:
+            attempts.append(dict(keyframe_interval=keyframe_interval, result='cuda_oom',
+                                 gpu_peak_reserved_gib=round(torch.cuda.max_memory_reserved() / 1024**3, 2)))
+            predictions = None; model.clean_kv_cache()
+            if keyframe_interval >= 8:
+                (out / 'report.json').write_text(json.dumps(dict(stage='lingbot_pilot_infer', status='failed', attempts=attempts), indent=2) + '\n')
+                raise
+            keyframe_interval *= 2
     seconds = time.monotonic() - start
     peak = torch.cuda.max_memory_reserved() / 1024**3
     predictions, images_cpu = demo.postprocess(predictions, predictions['images'])
@@ -71,7 +85,7 @@ def infer(args):
              world_points=predictions['world_points'].half().numpy(),
              world_points_conf=predictions['world_points_conf'].half().numpy())
     report = dict(stage='lingbot_pilot_infer', checkpoint=CHECKPOINT, frames=args.frames, frame_count=count,
-                  image_size=list(rgb.shape[1:3]), mode='streaming', keyframe_interval=keyframe_interval, dtype=str(dtype),
+                  image_size=list(rgb.shape[1:3]), mode='streaming', keyframe_interval=keyframe_interval, oom_attempts=attempts, dtype=str(dtype),
                   attention='sdpa', inference_seconds=round(seconds, 1), gpu_peak_reserved_gib=round(peak, 2),
                   gpu_budget_gib=args.budget_gib, within_budget=peak <= args.budget_gib,
                   scale='arbitrary (not metric)', intrinsics='predicted')
