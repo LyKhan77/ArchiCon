@@ -62,3 +62,27 @@ def integrate_mesh_gpu(frames, voxel_length, sdf_trunc, depth_trunc, device='CUD
     mesh.remove_degenerate_triangles();mesh.remove_duplicated_triangles();mesh.remove_unreferenced_vertices()
     mesh.compute_vertex_normals()
     return mesh
+
+
+def mesh_topology(vertices, triangles):
+    """Component and edge statistics with NumPy/SciPy, lean enough for multi-million-triangle meshes.
+
+    Components join triangles that share an edge (as Open3D cluster_connected_triangles). Edge counts follow
+    get_non_manifold_edges: non-manifold = more than two triangles; boundary-or-non-manifold = not exactly two.
+    """
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    t=np.asarray(triangles,np.int64);v=np.asarray(vertices,float)
+    edges=np.sort(np.concatenate([t[:,[0,1]],t[:,[1,2]],t[:,[2,0]]]),axis=1)
+    _,edge_id,uses=np.unique(edges[:,0]*len(v)+edges[:,1],return_inverse=True,return_counts=True)
+    del edges
+    # Bipartite triangle-edge graph: triangles sharing an edge land in one component.
+    count=len(t);nodes=count+len(uses)
+    graph=coo_matrix((np.ones(3*count,np.int8),(np.tile(np.arange(count),3),count+edge_id.ravel())),shape=(nodes,nodes))
+    _,labels=connected_components(graph,directed=False);del graph
+    labels=np.unique(labels[:count],return_inverse=True)[1].ravel()
+    sizes=np.bincount(labels)
+    areas=.5*np.linalg.norm(np.cross(v[t[:,1]]-v[t[:,0]],v[t[:,2]]-v[t[:,0]]),axis=1)
+    return dict(component_count=len(sizes),largest_component_triangle_counts=sorted(map(int,sizes),reverse=True)[:20],
+        component_surface_area_sum=float(np.bincount(labels,weights=areas).sum()),
+        nonmanifold_edge_count=int((uses>2).sum()),boundary_or_nonmanifold_edge_count=int((uses!=2).sum()))

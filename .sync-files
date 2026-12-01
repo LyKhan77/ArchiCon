@@ -104,6 +104,7 @@ tests/test_floorplan_export.py
 tests/test_depth_consistency.py
 tests/test_multiview_gpu.py
 tests/test_meshing_gpu.py
+tests/test_mesh_topology.py
 web/.gitignore
 web/package.json
 web/package-lock.json

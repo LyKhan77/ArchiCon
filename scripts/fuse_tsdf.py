@@ -156,14 +156,11 @@ def export_mesh(mesh, run, name):
             or colors.shape != vertices.shape or not np.isfinite(colors).all()
             or np.any((colors < 0) | (colors > 1))):
         raise ValueError(f'{name} surface is empty, nonfinite, or lacks valid RGB colors')
-    _, counts, areas = mesh.cluster_connected_triangles()
+    from room_reconstruction.meshing import mesh_topology
+    # NumPy/SciPy topology: Open3D's legacy edge maps exceed the 6 GiB host budget on fine meshes.
     stats = dict(vertex_count=len(vertices), triangle_count=len(triangles), surface_nonempty=True,
         finite_vertices=True, bounds=[vertices.min(axis=0).tolist(), vertices.max(axis=0).tolist()],
-        component_count=len(counts), largest_component_triangle_counts=sorted(map(int, counts), reverse=True)[:20],
-        component_surface_area_sum=float(sum(areas)),
-        nonmanifold_edge_count=len(mesh.get_non_manifold_edges(allow_boundary_edges=True)),
-        boundary_or_nonmanifold_edge_count=len(mesh.get_non_manifold_edges(allow_boundary_edges=False)),
-        vertex_manifold=bool(mesh.is_vertex_manifold()), all_components_retained=True)
+        **mesh_topology(vertices, triangles), vertex_manifold=None, all_components_retained=True)
     artifacts = []
     ply = run / f'{name}.ply'
     if ply.exists() or not o3d.io.write_triangle_mesh(str(ply), mesh, write_vertex_colors=True):
