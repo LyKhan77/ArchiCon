@@ -415,6 +415,34 @@ p.write_text(json.dumps({'execution_status':'completed','review_status':'pending
             status,body=request({'decision':'approved'},headers)
         self.assertEqual(status,200);decide.assert_called_once_with('existing','approved')
 
+    def test_job_view_exposes_latest_compaction(self):
+        directory=self.job()
+        self.assertIsNone(self.service.job_view('existing')['compaction'])
+        for number,total,when in ((1,10,'2026-12-01T01:00:00+00:00'),(2,25,'2026-12-01T02:00:00+00:00')):
+            atomic_json(directory/f'compaction/compaction-{number:03d}.json',dict(removed=[],linked=[],bytes=dict(total=total),created_at=when))
+        self.assertEqual(self.service.job_view('existing')['compaction'],dict(bytes_freed=25,created_at='2026-12-01T02:00:00+00:00'))
+
+    def test_compact_reports_running_server_worker_as_busy(self):
+        import subprocess
+        self.job()
+        failure=subprocess.CalledProcessError(1,['ssh'],stderr='RuntimeError: Already running: worker.lock')
+        with patch('room_reconstruction.pipeline_cli.compact_job',side_effect=failure):
+            with self.assertRaises(BusyError):self.service.compact('existing',False)
+
+    def test_http_compact_requires_token_and_calls_service(self):
+        self.job();server=make_server(self.service,port=0);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        self.addCleanup(server.server_close);self.addCleanup(server.shutdown)
+        host=f'127.0.0.1:{server.server_port}'
+        def request(body,headers=None):
+            c=http.client.HTTPConnection('127.0.0.1',server.server_port,timeout=5)
+            c.request('POST','/api/jobs/existing/compact',body=json.dumps(body),headers=headers or {'Content-Type':'application/json'});r=c.getresponse();data=r.read();c.close();return r.status,data
+        self.assertEqual(request({'dry_run':True})[0],403)
+        c=http.client.HTTPConnection('127.0.0.1',server.server_port,timeout=5);c.request('GET','/api/config');token=json.loads(c.getresponse().read())['token'];c.close()
+        headers={'Content-Type':'application/json','X-ArchiCon-Token':token,'Origin':'http://'+host}
+        with patch.object(self.service,'compact',return_value={'bytes':{'total':0}}) as compact:
+            status,body=request({'dry_run':True},headers)
+        self.assertEqual(status,200);compact.assert_called_once_with('existing',True)
+
     def test_http_manual_review_endpoint_requires_token_and_reject_reason(self):
         self.review_job();server=make_server(self.service,port=0);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
         self.addCleanup(server.server_close);self.addCleanup(server.shutdown)

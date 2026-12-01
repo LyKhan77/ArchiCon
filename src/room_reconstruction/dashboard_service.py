@@ -323,6 +323,27 @@ class DashboardService:
         return dict(status=state.get('status'),decision=read_json(directory/DECISION_FILE).get('decision'),
                     pairs=pairs,coverage=evidence.get('coverage'))
 
+    def compaction(self,jid):
+        """Latest local compaction record summary, or None."""
+        records=sorted((job_dir(self.root,jid)/'compaction').glob('compaction-*.json'))
+        if not records: return None
+        latest=read_json(records[-1])
+        return dict(bytes_freed=latest.get('bytes',{}).get('total',0),created_at=latest.get('created_at'))
+
+    def compact(self,jid,dry_run):
+        """Dry-run plan or compaction of a finished job, while no dashboard job is running."""
+        from .pipeline_cli import compact_job
+        job=self._job(jid);lock=self._acquire()
+        try:
+            with FileLock(job_dir(self.root,jid)/'controller.lock'):
+                return compact_job(self.root,job,dry_run=bool(dry_run))
+        except subprocess.CalledProcessError as exc:
+            detail=(exc.stderr or '').strip().splitlines()
+            if any('Already running' in line for line in detail): raise BusyError('Worker server masih berjalan untuk job ini.') from exc
+            raise ValueError('Ringkas storage gagal di server: '+(detail[-1] if detail else 'tanpa pesan')) from exc
+        except RuntimeError as exc: raise BusyError('Job ini sedang diproses.') from exc
+        finally: lock.__exit__(None,None,None)
+
     def decide_loop_check(self,jid,decision):
         from . import pipeline_continuity
         job=self._job(jid)
@@ -359,7 +380,7 @@ class DashboardService:
                     reason=state.get('reason') or live.get('worker',{}).get('reason',''),phase=local_phase,
                     stages=live.get('stages',[]),worker=live.get('worker',{}),previews=previews[:12],downloads=downloads,
                     delivery=state.get('delivery'),input_path=job.get('local_input_video'),
-                    review=self.review_session(jid),loop_check=self.loop_check(jid),
+                    review=self.review_session(jid),loop_check=self.loop_check(jid),compaction=self.compaction(jid),
                     capture_quality=live.get('capture_quality'),
                     elapsed_seconds=elapsed,elapsed_basis=elapsed_basis,
                     controller_active=bool(active),started_at=control.get('started_at') if active else None,

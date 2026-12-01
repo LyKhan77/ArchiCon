@@ -198,8 +198,22 @@ function renderOutput(){
     $('plan-grid').innerHTML=plans.map(p=>`<figure class="preview-figure"><img src="${artifact(job.job_id,p.path)}" alt="Estimasi denah ${esc(p.name)}"><figcaption>${esc(p.name)} · skala ${esc(job.scale_status)}</figcaption></figure>`).join('')||'<p class="muted">Denah belum tersedia.</p>';
     $('download-list').innerHTML=job.downloads.map(f=>`<a href="${artifact(job.job_id,f.path,true)}"><span>${esc(f.name)}<small>${esc(f.path.includes('/mesh/')?'Mesh detail':f.path.includes('/denah/')?'Estimasi denah':f.kind==='review'?'Input review manual':f.path.includes('/reports/')?'Laporan':'Artefak hasil')}</small></span><span aria-hidden="true">↓</span></a>`).join('');
   }
+  $('compact-storage').hidden=job.execution_status!=='completed';
+  $('compact-result').textContent=job.compaction?'Diringkas: −'+gigabytes(job.compaction.bytes_freed):'';
   renderReviewSession();
   outputMode(state.outputTab);
+}
+const gigabytes=bytes=>((bytes||0)/1e9).toFixed(2)+' GB';
+async function compactStorage(){
+  const jid=state.selected;const button=$('compact-storage');button.disabled=true;
+  const path='/api/jobs/'+encodeURIComponent(jid)+'/compact';
+  try{
+    const plan=await api(path,{method:'POST',body:JSON.stringify({dry_run:true})});const b=plan.bytes||{};
+    if(!b.total){notify('Tidak ada yang bisa diringkas.');return;}
+    const text=`Ringkas storage server untuk ${jid}?\n\nDepth per window: ${gigabytes(b.depth_windows)}\nPLY kembar GLB: ${gigabytes(b.ply_twin)}\nFile identik (hardlink): ${gigabytes(b.linked)}\nTotal: ${gigabytes(b.total)}\n\nRefinement setelah ini menghitung ulang depth (GPU) dan surface.`;
+    if(!confirm(text))return;
+    await api(path,{method:'POST',body:JSON.stringify({dry_run:false})});await poll();
+  }catch(error){notify(error.message);}finally{button.disabled=false;}
 }
 async function selectJob(jid){
   state.selected=jid;state.job=null;renderProgress();renderOutput();
@@ -236,6 +250,7 @@ for(const name of ['dragenter','dragover'])$('drop-zone').addEventListener(name,
 for(const name of ['dragleave','drop'])$('drop-zone').addEventListener(name,event=>{event.preventDefault();$('drop-zone').classList.remove('dragging');if(name==='drop')chooseFile(event.dataTransfer.files[0]);});
 $('cancel-upload').addEventListener('click',()=>state.upload?.abort());$('dismiss-alert').addEventListener('click',()=>{$('alert').hidden=true;});
   $('new-job').addEventListener('click',()=>{state.selected=null;state.job=null;$('page-title').textContent='Dari rekaman, menjadi ruang.';$('page-subtitle').textContent='Unggah video ruangan. Ikuti prosesnya. Jelajahi hasilnya.';$('breadcrumb').textContent='Workspace / Rekonstruksi baru';$('job-id').value='';$('scope-kind').value='full_traversal';$('scope-name').value='';$('scope-start').value='';$('scope-end').value='';updateScopeFields();$('tour-frame').removeAttribute('src');renderProgress();tab('input');poll();});
+$('compact-storage').addEventListener('click',compactStorage);
 $('job-list').addEventListener('click',event=>{const button=event.target.closest('[data-job]');if(button)selectJob(button.dataset.job).catch(error=>notify(error.message));});
 for(const button of document.querySelectorAll('[data-tab]')){button.addEventListener('click',()=>tab(button.dataset.tab));button.addEventListener('keydown',event=>{const items=[...document.querySelectorAll('[data-tab]')];const i=items.indexOf(button);let target;if(event.key==='ArrowRight')target=items[(i+1)%items.length];if(event.key==='ArrowLeft')target=items[(i+items.length-1)%items.length];if(event.key==='Home')target=items[0];if(event.key==='End')target=items.at(-1);if(target){event.preventDefault();tab(target.dataset.tab);target.focus();}});}
 $('resume-job').addEventListener('click',async()=>{try{$('resume-job').disabled=true;await api('/api/jobs/'+encodeURIComponent(state.selected)+'/resume',{method:'POST'});await poll();}catch(error){notify(error.message);$('resume-job').disabled=false;}});

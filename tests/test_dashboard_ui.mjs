@@ -38,3 +38,12 @@ test('dashboard exposes the loop-check card, decision endpoint and browser notif
   assert.match(js, /\(!\) /);
   assert.match(css, /loop-check/);
 });
+
+test('dashboard exposes storage compaction with a dry-run confirmation', async () => {
+  const [html, js] = await Promise.all([read('web/dashboard/index.html'), read('web/dashboard/dashboard.js')]);
+  assert.match(html, /id="compact-storage"/);
+  assert.match(html, /Ringkas storage/);
+  assert.match(js, /\/compact/);
+  assert.match(js, /Refinement setelah ini menghitung ulang depth \(GPU\) dan surface\./);
+  assert.match(js, /Diringkas: −/);
+});
