@@ -179,6 +179,16 @@ class CompactCommandTests(unittest.TestCase):
         self.assertEqual(plan['bytes']['total'], 40); self.assertTrue(self.ply.is_file())
         self.assertFalse((self.directory / 'compaction').exists())
 
+    def test_compact_syncs_code_before_running_on_server(self):
+        from room_reconstruction.pipeline_cli import compact_job
+        job = dict(self.job, transport={'mode': 'ssh', 'ssh_target': 'user@server', 'server_root': '/srv/archicon'})
+        calls = []
+        with patch('room_reconstruction.pipeline_cli._sync', side_effect=lambda *a, **k: calls.append('sync')), \
+                patch('room_reconstruction.pipeline_cli.remote_call',
+                      side_effect=lambda *a: calls.append('remote') or json.dumps({'bytes': {'total': 0}})):
+            compact_job(self.root, job, dry_run=True)
+        self.assertEqual(calls, ['sync', 'remote'])
+
     def test_compact_writes_record_and_cli_prints_it(self):
         from io import StringIO
         with patch('sys.stdout', new=StringIO()) as out:

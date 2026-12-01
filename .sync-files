@@ -82,10 +82,12 @@ scripts/build_full_surface.py
 scripts/render_full_surface.py
 src/room_reconstruction/full_cameras.py
 src/room_reconstruction/model_merge.py
+src/room_reconstruction/compaction.py
 src/room_reconstruction/full_take.py
 src/room_reconstruction/full_surface.py
 tests/test_full_cameras.py
 tests/test_model_merge.py
+tests/test_compaction.py
 tests/test_full_take.py
 tests/test_full_surface.py
 tests/test_full_render.py

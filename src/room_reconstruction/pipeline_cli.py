@@ -179,6 +179,7 @@ from room_reconstruction.compaction import apply_compaction,plan_compaction
 root=pathlib.Path(sys.argv[1]);action=plan_compaction if sys.argv[3]=='plan' else apply_compaction
 print(json.dumps(action(root,sys.argv[2])))
 '''
+    _sync(root,job)  # The server runs the compaction module from the current checkout.
     result=json.loads(remote_call(job,code,job['job_id'],'plan' if dry_run else 'apply'))
     if result.get('record'):
         atomic_json(directory/'compaction'/result['record'],{k:v for k,v in result.items() if k not in ('record','record_path')})
