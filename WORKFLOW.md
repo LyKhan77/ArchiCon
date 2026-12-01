@@ -108,7 +108,7 @@ flowchart TD
 | S06 | Confidence/spatial/multi-view/person filtering, TSDF, GLB/PLY valid |
 | S06R | Actual-triangle render, SHA mesh/kamera, transform world→viewer sebelum exporter |
 | S06G | Alignment global opsional: shared camera Sim(3), validasi terpisah, orientasi dan cycle; `no_alignment` tetap membawa bukti/fallback |
-| S07 | Irisan, SVG/PNG, lintasan, viewer mesh. Bila lantai gagal, 3D valid dipertahankan dengan peringatan denah |
+| S07 | Irisan, SVG/PNG, peta warna top-down, lintasan, viewer mesh. Bila lantai gagal, 3D valid dipertahankan dengan peringatan denah |
 | S08 | HTML embedded dan browser QA; setiap keyframe processed/gap, world berbeda tidak dipaksa digabung |
 | S09 | Menyiapkan input/prompt/schema review; tidak memulai reviewer |
 | S10 | Setelah apply-review: preset dan downstream; kandidat menunggu review manual baru |
@@ -207,7 +207,7 @@ end_product/<job>/
   v001/
     mesh/<component>.glb
     mesh/architecture.glb                              # hanya jika alignment lolos
-    denah/<component>.svg, <component>.png
+    denah/<component>.svg, <component>.png, <component>-topdown.png
     room_tour/index.html
     reports/{coverage.json,component-failures.json}
     reports/global-alignment.json                      # bila S06G diaktifkan
