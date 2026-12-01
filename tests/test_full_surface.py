@@ -24,7 +24,7 @@ class FullSurfaceTests(unittest.TestCase):
         np.testing.assert_array_equal(result['strict_mask'], [[False, False, True, False, False]])
         np.testing.assert_array_equal(result['uncertain_mask'], [[True, False, False, False, False]])
 
-    def fixture(self, root, n=3):
+    def fixture(self, root, n=3, process_res=None):
         component = root/'outputs/camera/components/component_000'
         images = component/'undistorted/images'; images.mkdir(parents=True)
         native=[]; frames=[]
@@ -43,7 +43,7 @@ class FullSurfaceTests(unittest.TestCase):
         (component/'undistorted/cameras.json').write_text(json.dumps(dict(schema_version=1,
             pose_convention='OpenCV c2w; +x right, +y down, +z forward',image_root='images',frames=frames)))
         depth=root/'outputs/depth';depth.mkdir()
-        K,hw=expected_resize(np.array([f['K'] for f in frames]),frames[0]['image_size']);artifacts=[]
+        K,hw=expected_resize(np.array([f['K'] for f in frames]),frames[0]['image_size'],process_res or 504);artifacts=[]
         for i,frame in enumerate(frames):
             path=depth/f'{frame["frame_id"]}.npz'
             np.savez_compressed(path,depth=np.full(hw,3.,np.float32),conf=np.ones(hw,np.float32),
@@ -53,7 +53,8 @@ class FullSurfaceTests(unittest.TestCase):
                 file=path.name,sha256=sha256_file(path)))
         relative=str(component.relative_to(root))
         for name,data in dict(status=dict(stage='full_depth',status='depth_passed',depth_ready=True),
-                manifest=dict(stage='full_depth',camera_component=relative,selected_frames=frames,upstream_hashes={}),
+                manifest=dict(stage='full_depth',camera_component=relative,selected_frames=frames,upstream_hashes={},
+                    **(dict(settings=dict(process_res=process_res)) if process_res else {})),
                 report=dict(stage='full_depth',status='depth_passed',camera_component=relative,unique_frame_count=n,
                     units=full_surface.UNITS,artifacts=artifacts)).items():
             (depth/f'{name}.json').write_text(json.dumps(data))
@@ -70,6 +71,14 @@ class FullSurfaceTests(unittest.TestCase):
                 frame=full_surface.load_depth(inputs,0)
                 self.assertEqual(frame['depth'].shape,(504,280))
                 np.testing.assert_allclose(frame['w2c'],np.eye(4)[:3])
+
+    def test_depth_run_resolution_sets_expected_grid(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp);component,annotations=self.fixture(root,3,process_res=756)
+            inputs=full_surface.prepare_inputs(root,'depth',component,annotations)
+            self.assertEqual(inputs['process_res'],756)
+            self.assertEqual(inputs['shape'],(756,420))
+            self.assertEqual(full_surface.load_depth(inputs,0)['depth'].shape,(756,420))
 
     def test_rejects_proper_but_wrong_camera_or_rgb_grid(self):
         for fault in ('K','w2c','input_c2w','processed_rgb'):

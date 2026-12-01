@@ -77,8 +77,10 @@ def prepare_inputs(root,depth_run,camera_component,annotations_path):
         if annotations[frame['frame_id']].get('image_sha256')!=frame['image_sha256']:
             raise ValueError('Annotation image hash differs from undistorted component image')
     hashes[str(annotations_path)]=sha256_file(annotations_path)
-    K,hw=expected_resize(camera['K'],camera['image_size'])
-    return dict(camera,paths=paths,artifacts=ordered,annotations=annotations,
+    # The depth run records its DA3 processing resolution; older runs used the fixed 504.
+    process_res=int(manifest.get('settings',{}).get('process_res',504))
+    K,hw=expected_resize(camera['K'],camera['image_size'],process_res)
+    return dict(camera,paths=paths,artifacts=ordered,annotations=annotations,process_res=process_res,
         camera_component=relative,depth_run=depth_run,expected_K=K,shape=hw,input_and_source_hashes=hashes)
 
 

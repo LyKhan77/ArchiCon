@@ -502,6 +502,7 @@ class PipelineStepsTests(unittest.TestCase):
             self.assertEqual(camera_command[camera_command.index('--matching')+1],'exhaustive')
             self.assertGreaterEqual(_read(root / 'outputs/test_job/capture.json')['sampling']['max_keyframes'], 1801)
             self.assertNotIn('--max-windows', calls[2][3])
+            self.assertEqual(calls[2][3][calls[2][3].index('--process-res')+1], '504')
             self.assertEqual(_read(root / 'outputs/test_job/tour-config.json')['coverage'], result['coverage'])
 
     def test_refinement_invalidates_only_requested_downstream_stages(self):

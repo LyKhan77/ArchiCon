@@ -87,8 +87,8 @@ def prepare_component(directory):
         upstream_hashes={str(path):sha256_file(path) for path in paths.values()})
 
 
-def validate_prediction(prediction,K,w2c,image_size):
-    n=len(K);expected,hw=expected_resize(K,image_size)
+def validate_prediction(prediction,K,w2c,image_size,process_res=504):
+    n=len(K);expected,hw=expected_resize(K,image_size,process_res)
     d,c=np.asarray(prediction.depth),np.asarray(prediction.conf)
     if (not 3<=n<=16 or len(w2c)!=n or d.shape!=(n,*hw) or c.shape!=d.shape
             or not np.isfinite(c).all() or any(not (np.isfinite(v)&(v>0)).any() for v in d)):

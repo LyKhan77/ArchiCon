@@ -536,7 +536,8 @@ def run_server(root, job_dir, job, runner):
         try:
             component = _local(root, row['camera_component'], outputs=True)
             if not row.get('depth_run'):
-                params = dict(camera_component=row['camera_component'], config=config)
+                params = dict(camera_component=row['camera_component'], config=config,
+                              process_res=int(processing.get('depth_resolution', 504)))
                 depth = _component_stage(runner, 'S05_depth_' + row['id'], [component, root / config, root / 'configs/models.yaml'], params,
                                    stage_command(root, 'depth', **params), gpu=True, expected=('report.json',), **common)
                 row['depth_run'] = depth.name

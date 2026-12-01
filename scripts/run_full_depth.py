@@ -54,7 +54,7 @@ def execute(run,args):
         camera_component=str(component.relative_to(root)),selected_frames=inputs['frames'],
         upstream_hashes=inputs['upstream_hashes'],checkpoint=checkpoint,vendor_source_hashes=source_hashes,
         planned_windows=planned,executed_windows=windows,production_uses_original_validation=True,
-        settings=dict(window_size_max=16,stride=12,process_res=504,align_to_input_ext_scale=True,
+        settings=dict(window_size_max=16,stride=12,process_res=args.process_res,align_to_input_ext_scale=True,
             infer_gs=False,ref_view_strategy='first',cpu_threads=4,workers=2,torch_allocator_gib=12),
         units=UNITS,world_scope=str(component.relative_to(root)),
         evaluation='Production reconstruction, not held-out evaluation')
@@ -80,10 +80,10 @@ def execute(run,args):
         with torch.inference_mode():
             prediction=model.inference([inputs['image_paths'][j] for j in indices],
                 extrinsics=inputs['w2c'][indices],intrinsics=inputs['K'][indices],align_to_input_ext_scale=True,
-                process_res=504,process_res_method='upper_bound_resize',infer_gs=False,use_ray_pose=False,
+                process_res=args.process_res,process_res_method='upper_bound_resize',infer_gs=False,use_ray_pose=False,
                 ref_view_strategy='first',export_dir=None)
         torch.cuda.synchronize(0)
-        numeric=validate_prediction(prediction,inputs['K'][indices],inputs['w2c'][indices],inputs['image_size'])
+        numeric=validate_prediction(prediction,inputs['K'][indices],inputs['w2c'][indices],inputs['image_size'],args.process_res)
         scale=raw['input_to_prediction_scale']
         if not np.allclose(np.asarray(prediction.depth),raw['depth']/scale,atol=1e-5,rtol=1e-6):
             raise ValueError('Aligned depth differs from captured actual trajectory scale')
@@ -136,6 +136,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--camera-component',required=True)
     p.add_argument('--run-id',required=True);p.add_argument('--max-windows',type=int,default=0)
     p.add_argument('--config',default='configs/paths.server.yaml')
+    p.add_argument('--process-res',type=int,default=504,help='DA3 longest processed side (multiple of 14 after resize)')
     args=p.parse_args()
     if args.max_windows<0:p.error('--max-windows must be nonnegative')
     try:run=create_run_dir(ROOT,args.run_id)
