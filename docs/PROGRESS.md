@@ -23,6 +23,26 @@
   - **FlashInfer.** The server's CUDA 12.8 toolkit was used through `CUDA_HOME`, without changing the system. Keyframe interval 1 then fits: every frame enters the model memory, peak 12.64 GiB reserved, 54.6 s.
   - **`fuse-006`: TSDF fusion with the baseline S06 code.** It uses `spatial_masks` (confidence quantile 0.02, edge 0.08, no people masks), `scene_parameters` (median depth / 100 voxel, 8-voxel truncation) and `integrate_mesh`. Result: 16.57 M triangles in the full mesh, and 1.54 M triangles in the viewer mesh (S07 clustering at 1/450 of the extent).
 - Mesh tour: `outputs/experiments/lingbot-pilot-loop2/tour-006.html` (40.6 MiB). It holds 306 cameras and the Peta warna map from the mesh, and loads without console errors. Review is pending with the user.
+- **Review of tour-006: the user found the mesh broken and very unclear.**
+- **Numeric analysis.** No interior imagery was viewed. Method: reproject each frame's confident depth into the frame k keyframes later and compare with that frame's depth. The table shows the median absolute relative error and the share of points within 5%.
+
+  | Run | Input | KV interval | gap 1 | gap 3 | gap 10 |
+  |---|---|---|---|---|---|
+  | Baseline DA3 + COLMAP (265 frames) | 504×280 | — | 0.6% / 97% | 1.2% / 91% | 3.9% / 60% |
+  | 004 LingBot | crop 518×518 (top/bottom lost) | 8 | 2.0% / 81% | 2.7% / 72% | 4.6% / 53% |
+  | 010 LingBot | upright whole frame 294×518 | 1 | 2.9% / 69% | 6.0% / 45% | 11.1% / 24% |
+  | 006 / 008 LingBot | rotated 90° (FlashInfer / SDPA) | 1 | 5.8% / 43% | 10.2% / 25% | 17.6% / 13% |
+  | 009 LingBot | rotated 90° | 8 | 10.2% / 25% | 16.9% / 15% | 22.1% / 12% |
+
+- **Findings.**
+  - Rotated input caused the broken mesh: depth is 3–5× less consistent than with upright crop input. FlashInfer had no effect (006 equals 008).
+  - Edge alignment between depth and image is normal in every run, so the rotate-back code is correct.
+  - Even the best LingBot depth is about 3.5× less consistent between neighbouring frames than the pose-conditioned DA3 depth. TSDF needs that local consistency.
+  - LingBot's strength is one continuous trajectory over all 306 frames. Its clean top-down look comes from the 2D projection hiding local depth errors.
+- **Other runs.**
+  - 007 (crop with FlashInfer) ran out of memory while allocating the paged cache for square frames.
+  - The `fuse-004` mesh tour is `outputs/experiments/lingbot-pilot-loop2/tour-004-mesh.html`.
+  - The preprocessing default stays `crop`.
 
 ## Top-down colour map on `lantai3-pt1-loop2` — 1 December 2026
 
