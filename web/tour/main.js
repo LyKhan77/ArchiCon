@@ -9,7 +9,7 @@ import { buildTimeline, segmentAt, clock, gapLabel } from './timeline.js';
 const data = JSON.parse(document.getElementById('tour-data').textContent);
 const $ = (id) => document.getElementById(id);
 const NS = 'http://www.w3.org/2000/svg';
-const state = { component: null, index: 0, tab: '3d', touring: false, playing: false, nextAt: 0, segment: -1, transition: false, run: 0, token: 0, evidence: true };
+const state = { component: null, index: 0, tab: '3d', touring: false, playing: false, nextAt: 0, segment: -1, transition: false, run: 0, token: 0, evidence: true, topdown: true };
 const timeline = buildTimeline(data.components);
 const drafts = new Map();
 const models = new Map();
@@ -392,6 +392,13 @@ function drawPlan() {
   const style = svgNode('style');
   style.textContent = '.wall{fill:none;stroke:#393939;stroke-width:1.1;vector-effect:non-scaling-stroke}.path{fill:none;stroke:#0f62fe;stroke-width:1.3;stroke-dasharray:4 3;vector-effect:non-scaling-stroke;opacity:.7}.camera{fill:#0f62fe;stroke:#f4f4f4;stroke-width:1;vector-effect:non-scaling-stroke;cursor:pointer}.camera.selected{fill:#161616;stroke:#0f62fe;stroke-width:2}.dimension{fill:none;stroke:#8d8d8d;stroke-width:.75;vector-effect:non-scaling-stroke}.dimension-text{fill:#525252;stroke:none;letter-spacing:normal;font-family:Consolas,monospace;text-anchor:middle}.measurement-line{stroke:#0f62fe;stroke-width:2;vector-effect:non-scaling-stroke}.measurement-point{fill:#0f62fe;stroke:#fff;stroke-width:1.5;vector-effect:non-scaling-stroke}.measurement-text{fill:#0f62fe;letter-spacing:normal;paint-order:stroke;stroke:#f4f4f4;stroke-width:3px;stroke-linejoin:round;font-family:Consolas,monospace;text-anchor:middle}';
   planSvg.append(style);
+  $('topdown-toggle').disabled = !plan.embedded_topdown;
+  if (plan.embedded_topdown) {
+    const [mapMin, mapMax] = plan.image_bounds || plan.bounds;
+    const map = svgNode('image', { id: 'plan-topdown', href: plan.embedded_topdown, x: mapMin[0], y: mapMin[1], width: mapMax[0] - mapMin[0], height: mapMax[1] - mapMin[1], preserveAspectRatio: 'none', style: `pointer-events:none;display:${state.topdown ? 'inline' : 'none'}` });
+    map.append(svgNode('title', {}, 'Peta warna dari atas: permukaan di bawah potongan plafon. Area tak terekam tetap kosong.'));
+    planSvg.append(map);
+  }
   $('evidence-toggle').disabled = !plan.embedded_image;
   if (plan.embedded_image) {
     const [imageMin, imageMax] = plan.image_bounds || plan.bounds;
@@ -606,6 +613,13 @@ function init() {
     text('evidence-toggle', `Bukti irisan: ${state.evidence ? 'aktif' : 'nonaktif'}`);
     const image = planSvg.querySelector('#plan-evidence');
     if (image) image.style.display = state.evidence ? 'inline' : 'none';
+  });
+  $('topdown-toggle').addEventListener('click', () => {
+    state.topdown = !state.topdown;
+    $('topdown-toggle').setAttribute('aria-pressed', state.topdown);
+    text('topdown-toggle', `Peta warna: ${state.topdown ? 'aktif' : 'nonaktif'}`);
+    const map = planSvg.querySelector('#plan-topdown');
+    if (map) map.style.display = state.topdown ? 'inline' : 'none';
   });
   document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
   selectComponent(data.components[0].id);

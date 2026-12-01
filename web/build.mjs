@@ -65,6 +65,10 @@ try {
       const mime = imagePath.toLowerCase().endsWith('.svg') ? 'image/svg+xml' : 'image/png';
       component.floorplan.embedded_image = `data:${mime};base64,${image.toString('base64')}`;
     }
+    if (component.floorplan.topdown_file) {
+      const map = await readFile(path.resolve(path.dirname(options.data), component.floorplan.topdown_file));
+      component.floorplan.embedded_topdown = `data:image/png;base64,${map.toString('base64')}`;
+    }
   }
   const bundle = await build({ entryPoints: [path.join(directory, 'tour/main.js')], bundle: true, format: 'iife', platform: 'browser', target: ['es2020'], minify: true, legalComments: 'inline', write: false });
   const [template, css, threeLicense, fontRegular, fontLight, fontLicense] = await Promise.all([

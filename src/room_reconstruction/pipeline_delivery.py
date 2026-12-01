@@ -59,6 +59,8 @@ def make_delivery(root,job_dir,bundle,*,delivery_root='end_product'):
             if name and (export/name).is_file():_copy(workspace_path(export,name),delivery/'denah'/f'{identifier}.svg')
         image=export/(identifier+'-floorplan.png')
         if image.is_file():_copy(image,delivery/'denah'/f'{identifier}.png')
+        topdown=export/(identifier+'-topdown.png')
+        if topdown.is_file():_copy(topdown,delivery/'denah'/f'{identifier}-topdown.png')
     global_info = bundle.get('global_architecture')
     if global_info:
         _copy(workspace_path(root, global_info['alignment']), delivery/'reports/global-alignment.json')
@@ -67,6 +69,8 @@ def make_delivery(root,job_dir,bundle,*,delivery_root='end_product'):
             for extension in ('svg', 'png'):
                 plan = export/('architecture-floorplan.'+extension)
                 if plan.is_file(): _copy(plan, delivery/'denah'/('architecture.'+extension))
+            topdown = export/'architecture-topdown.png'
+            if topdown.is_file(): _copy(topdown, delivery/'denah/architecture-topdown.png')
     (delivery/'room_tour').mkdir()
     result=subprocess.run(['node',str(root/'web/build.mjs'),'--data',str(export/'tour-data.json'),
                            '--output',str(delivery/'room_tour/index.html')],cwd=root,capture_output=True,text=True,check=False)

@@ -41,6 +41,25 @@ class DeliveryTests(unittest.TestCase):
             self.assertFalse(manifest['full_room_reconstruction_complete'])
             self.assertEqual(manifest['global_architecture']['status'], 'no_alignment')
 
+    def test_delivery_copies_topdown_maps(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve(); export = root/'outputs/tour'; export.mkdir(parents=True)
+            (export/'tour-data.json').write_text(json.dumps(dict(components=[dict(id='main', floorplan=dict(topdown_file='main-topdown.png'))])))
+            (export/'main-topdown.png').write_bytes(b'local map')
+            evidence = export/'alignment.json'; evidence.write_text('{"status":"aligned_partial"}')
+            mesh = export/'architecture.glb'; mesh.write_bytes(b'mesh')
+            (export/'main.glb').write_bytes(b'local mesh')
+            (export/'architecture-topdown.png').write_bytes(b'combined map')
+            bundle = dict(job_id='job', tour_run='tour', components=[dict(id='main', mesh=str((export/'main.glb').relative_to(root)))],
+                coverage=dict(processed=12), global_architecture=dict(status='aligned_partial',
+                    component=dict(mesh=str(mesh.relative_to(root))), aligned_components=['main'], fallback_components=[],
+                    alignment=str(evidence.relative_to(root))))
+            with patch('room_reconstruction.pipeline_delivery.subprocess.run') as build:
+                build.return_value.returncode = 0
+                delivery = make_delivery(root, root/'outputs/jobs/job', bundle)
+            self.assertEqual((delivery/'denah/main-topdown.png').read_bytes(), b'local map')
+            self.assertEqual((delivery/'denah/architecture-topdown.png').read_bytes(), b'combined map')
+
     def test_review_clone_supports_new_job_delivery_without_touching_part1(self):
         with TemporaryDirectory() as temporary:
             root=Path(temporary).resolve();source=root/'end_product/capture/v001';source.mkdir(parents=True)
