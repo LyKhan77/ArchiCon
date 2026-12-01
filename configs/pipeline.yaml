@@ -10,9 +10,10 @@ processing:
   loop_detection: false
   global_alignment: true
   max_exhaustive_frames: 400
-  depth_resolution: 504
+  depth_resolution: 756
   confidence_quantile: 0.02
-  voxel_divisor: 80
+  voxel_divisor: 120
+  multiview_neighbors: 8
   sdf_voxels: 8
   max_refinement_rounds: 2
   max_candidates_per_round: 2
