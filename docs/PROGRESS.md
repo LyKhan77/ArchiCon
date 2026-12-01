@@ -16,7 +16,9 @@
   - The point head is absent, so world points were unprojected from depth, intrinsics and pose. 16.4 M of 20.5 M points have `depth_conf > 1.5`.
   - Arbitrary scale. Up comes from the mean camera axis. The cut uses the S07 rule.
 - **Maps for review.** `outputs/experiments/lingbot-pilot-loop2/map-004/lingbot-topdown.png` (and `-path.png` with the camera path), compared against `end_product/lantai3-pt1-loop2/v002/denah/main-topdown.png`. Server-side predictions are kept in `outputs/experiments/lingbot-pilot-loop2/infer-004/`. Attempts 001–003 failed before saving; their folders hold no results.
-- Visual comparison is pending with the user.
+- The user judged the LingBot map clean.
+- Point tour for a 3D check: `outputs/experiments/lingbot-pilot-loop2/tour-005.html` (66 MiB, offline). It holds 3,000,000 voxel-sampled points (one per 1/1500 of the scene span), 306 cameras, the camera path and the Peta warna map. The viewer now draws glTF POINTS primitives as 2-pixel dots. These are points, not a TSDF mesh.
+- 3D review is pending with the user.
 
 ## Top-down colour map on `lantai3-pt1-loop2` — 1 December 2026
 
