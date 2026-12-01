@@ -78,6 +78,7 @@ def infer(args):
     seconds = time.monotonic() - start
     peak = torch.cuda.max_memory_reserved() / 1024**3
     predictions, images_cpu = demo.postprocess(predictions, predictions['images'])
+    images_cpu = images_cpu.reshape(-1, *images_cpu.shape[-3:])  # drop the single-sequence batch axis
     rgb = (images_cpu.permute(0, 2, 3, 1).numpy() * 255).clip(0, 255).astype(np.uint8)
     np.savez(out / 'predictions.npz', names=np.array([Path(p).name for p in paths]), images=rgb,
              extrinsic_w2c=predictions['extrinsic'].float().numpy(), intrinsic=predictions['intrinsic'].float().numpy(),
