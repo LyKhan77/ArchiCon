@@ -112,6 +112,13 @@ class ChooseCameraTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'another pairs run'):
             self.choose()
 
+    def test_decision_survives_rerun_with_identical_evidence(self):
+        with self.assertRaises(AwaitingLoopCheck):
+            self.choose()
+        self.decide('approved', pairs_run='pairs_A001')  # the same evidence, produced by an earlier attempt
+        self.assertEqual(self.choose().name, 'continuity')
+        self.assertEqual((self.state()['status'], self.state()['decision']), ('decided', 'approved'))
+
     def test_overlapping_unmerged_areas_fall_back_to_baseline(self):
         self.area_map['continuity'] = [dict(id='main', frames=[{'frame_id': 'f0'}, {'frame_id': 'f5'}]),
                                        dict(id='component_001', frames=[{'frame_id': 'f5'}, {'frame_id': 'f9'}])]

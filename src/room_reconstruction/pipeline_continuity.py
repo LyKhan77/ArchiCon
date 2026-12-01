@@ -102,7 +102,9 @@ def choose_camera(root, job_dir, job, audit, camera, runner, common, config):
     decision_path = job_dir / DECISION_FILE
     if decision_path.is_file():
         decision = _json(decision_path)
-        if (decision.get('pairs_run'), decision.get('loop_pairs_sha256')) != (binding['pairs_run'], binding['loop_pairs_sha256']):
+        # The decision is bound to the evidence content: a rerun that reproduces the same pair list
+        # (same SHA-256) keeps it; any different evidence needs a new user check.
+        if decision.get('loop_pairs_sha256') != binding['loop_pairs_sha256']:
             raise ValueError('Loop-check decision belongs to another pairs run')
         if decision.get('decision') not in DECISIONS:
             raise ValueError('Loop-check decision must be approved or rejected')
