@@ -71,6 +71,8 @@ def infer(args):
     # FlashInfer (upstream default, paged KV cache) when it works on this GPU; otherwise PyTorch SDPA.
     attention = 'flashinfer'
     try:
+        if args.attention == 'sdpa':
+            raise RuntimeError('SDPA requested')
         import flashinfer  # noqa: F401
         model = build(False)
     except Exception as exc:
@@ -364,6 +366,7 @@ def main():
     run = sub.add_parser('infer'); run.add_argument('--frames', required=True); run.add_argument('--output', required=True)
     run.add_argument('--gpu', required=True); run.add_argument('--budget-gib', type=float, default=14)
     run.add_argument('--rotate', choices=['auto', 'never'], default='auto', help='auto: rotate portrait frames to keep the full picture')
+    run.add_argument('--attention', choices=['auto', 'sdpa'], default='auto', help='auto: FlashInfer, SDPA fallback')
     draw = sub.add_parser('map'); draw.add_argument('--predictions', required=True); draw.add_argument('--output', required=True)
     draw.add_argument('--pixel-stride', type=int, default=2); draw.add_argument('--conf-threshold', type=float, default=1.5)
     draw.add_argument('--manifest', help='S02 frame_manifest.json; also writes tour-data.json and a points GLB')
