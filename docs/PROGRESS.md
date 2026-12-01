@@ -18,7 +18,11 @@
 - **Maps for review.** `outputs/experiments/lingbot-pilot-loop2/map-004/lingbot-topdown.png` (and `-path.png` with the camera path), compared against `end_product/lantai3-pt1-loop2/v002/denah/main-topdown.png`. Server-side predictions are kept in `outputs/experiments/lingbot-pilot-loop2/infer-004/`. Attempts 001–003 failed before saving; their folders hold no results.
 - The user judged the LingBot map clean.
 - Point tour for a 3D check: `outputs/experiments/lingbot-pilot-loop2/tour-005.html` (66 MiB, offline). It holds 3,000,000 voxel-sampled points (one per 1/1500 of the scene span), 306 cameras, the camera path and the Peta warna map. The viewer now draws glTF POINTS primitives as 2-pixel dots. These are points, not a TSDF mesh.
-- 3D review is pending with the user.
+- The user found the point tour still dotty. The second run fixed both pilot weaknesses and fused a mesh:
+  - **`infer-006`: whole frames.** Portrait 1080×1920 frames are rotated 90° for LingBot (upstream `rotate_clockwise_90`) and rotated back afterwards, so nothing is cropped. Processed size is 518×294.
+  - **FlashInfer.** The server's CUDA 12.8 toolkit was used through `CUDA_HOME`, without changing the system. Keyframe interval 1 then fits: every frame enters the model memory, peak 12.64 GiB reserved, 54.6 s.
+  - **`fuse-006`: TSDF fusion with the baseline S06 code.** It uses `spatial_masks` (confidence quantile 0.02, edge 0.08, no people masks), `scene_parameters` (median depth / 100 voxel, 8-voxel truncation) and `integrate_mesh`. Result: 16.57 M triangles in the full mesh, and 1.54 M triangles in the viewer mesh (S07 clustering at 1/450 of the extent).
+- Mesh tour: `outputs/experiments/lingbot-pilot-loop2/tour-006.html` (40.6 MiB). It holds 306 cameras and the Peta warna map from the mesh, and loads without console errors. Review is pending with the user.
 
 ## Top-down colour map on `lantai3-pt1-loop2` — 1 December 2026
 
