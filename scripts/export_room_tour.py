@@ -60,6 +60,8 @@ def export_limitations(config,components):
             result.append('Arsitektur gabungan hanya memuat world yang lolos alignment kamera. Area lokal tetap tersedia untuk inspeksi; world fallback belum tersambung.')
         else:
             result.append('Komponen terpisah belum disejajarkan; posisi dan skalanya tidak boleh digabung.')
+    if any(c.get('floorplan',{}).get('topdown_file') for c in components):
+        result.append('Peta warna: proyeksi atas permukaan di bawah potongan plafon; area tak terekam tetap kosong.')
     if any(c.get('floor_supported') is False for c in components):
         result.append('Sebagian komponen tidak memiliki bukti lantai horizontal; irisan memakai referensi bawah geometri yang belum tervalidasi.')
     result.extend(config.get('limitations',[]))
@@ -74,7 +76,7 @@ def viewer_divisor(config):
     return value
 
 
-def drawing(sections, bounds, path, run, prefix):
+def drawing(sections, bounds, path, run, prefix, topdown=None):
     import cv2
     import numpy as np
     geometry_lo,geometry_hi=np.asarray(bounds,float)
@@ -118,6 +120,14 @@ def drawing(sections, bounds, path, run, prefix):
     if not cv2.imwrite(str(run/image_name),background):raise RuntimeError('Could not write evidence PNG')
     png=prefix+'-floorplan.png'
     if not cv2.imwrite(str(run/png),image):raise RuntimeError('Could not write floorplan PNG')
+    extra={}
+    if topdown is not None:
+        from room_reconstruction.floorplan import topdown_raster
+        colour=topdown_raster(topdown['vertices'],topdown['colors'],topdown['cut_y'],lo,factor,pad,size)
+        extra=dict(topdown_file=prefix+'-topdown.png',topdown_cut_y=float(topdown['cut_y']))
+        if not cv2.imwrite(str(run/extra['topdown_file']),cv2.cvtColor(colour,cv2.COLOR_RGBA2BGRA)):
+            raise RuntimeError('Could not write top-down PNG')
+        del colour
     # Include actual section evidence, candidates and camera path as independent drawing layers.
     import base64
     encoded=base64.b64encode((run/image_name).read_bytes()).decode()
@@ -141,7 +151,8 @@ def drawing(sections, bounds, path, run, prefix):
     return dict(bounds=[geometry_lo.tolist(),geometry_hi.tolist()],segments=accepted,path=path,
                 image_file=image_name,image_bounds=[(lo-pad/factor).tolist(),(lo+(size-1-pad)/factor).tolist()],
                 svg_file=prefix+'-floorplan.svg',section_segment_counts=[len(x) for x in sections],
-                candidate_policy='Lines supported at ≥55% of their raster samples in at least two of three height sections; walls/furniture not semantically separated')
+                candidate_policy='Lines supported at ≥55% of their raster samples in at least two of three height sections; walls/furniture not semantically separated',
+                **extra)
 
 
 def execute(config,run):
@@ -181,7 +192,9 @@ def execute(config,run):
         heights=[floor+camera_height*x for x in (.8,1.2,1.55)]
         bounds=np.array(mesh.bounds)
         sections=[section_segments(v,f,y) for y in heights]
-        plan=drawing(sections,bounds[:,[0,2]],path,run,prefix)
+        # Ceiling cut follows the top section height, so it adapts to each component's camera height.
+        plan=drawing(sections,bounds[:,[0,2]],path,run,prefix,
+                     topdown=dict(vertices=v,colors=np.asarray(mesh.visual.vertex_colors)[:,:3],cut_y=heights[-1]))
         print(prefix,'floor',floor,'section heights',heights,'wall candidates',len(plan['segments']),flush=True)
         write_json(run/(prefix+'-sections.json'),dict(heights=heights,segments=[x.tolist() for x in sections],
                    coordinate_frame='display X/Z, relative units',floor_estimation=floor_policy,floor_supported=floor_supported))
