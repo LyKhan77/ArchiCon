@@ -1,0 +1,40 @@
+import importlib.util
+from pathlib import Path
+import unittest
+
+import numpy as np
+
+
+def pilot():
+    spec = importlib.util.spec_from_file_location('lingbot_pilot', Path(__file__).resolve().parents[1] / 'scripts/lingbot_pilot.py')
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    return module
+
+
+class LingbotPilotMapTests(unittest.TestCase):
+    def test_tilted_world_gets_gravity_up_and_floor_below_cameras(self):
+        module = pilot()
+        angle = np.radians(30)
+        tilt = np.array([[1, 0, 0], [0, np.cos(angle), -np.sin(angle)], [0, np.sin(angle), np.cos(angle)]])
+        rng = np.random.default_rng(0)
+        floor = np.c_[rng.uniform(0, 8, 4000), np.zeros(4000), rng.uniform(0, 2, 4000)]
+        wall = np.c_[rng.uniform(0, 8, 1000), rng.uniform(0, 2.5, 1000), np.full(1000, 2.0)]
+        world = np.r_[floor, wall] @ tilt.T
+        cameras = []
+        for x in np.linspace(1, 7, 10):
+            pose = np.eye(4)
+            # OpenCV camera: x right, y down, z forward; level camera looking along +Z at height 1.5.
+            pose[:3, :3] = tilt @ np.diag([-1, -1, 1])
+            pose[:3, 3] = tilt @ [x, 1.5, 1.0]
+            cameras.append(pose)
+        basis = module.horizontal_frame(np.array(cameras), world)
+        self.assertAlmostEqual(float(basis[1] @ (tilt @ [0, 1, 0])), 1.0, places=6)
+        self.assertGreater(abs(float(basis[0] @ (tilt @ [1, 0, 0]))), .99)
+        self.assertAlmostEqual(float(np.linalg.det(basis)), 1.0, places=6)
+        display = world @ basis.T
+        heights = np.array(cameras)[:, :3, 3] @ basis[1]
+        self.assertAlmostEqual(module.floor_height(display[:, 1], heights), 0.0, delta=.03)
+
+
+if __name__ == '__main__':
+    unittest.main()
