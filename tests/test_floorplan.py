@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
 
-from room_reconstruction.floorplan import camera_records, section_segments, metric_scale, estimate_floor
+from room_reconstruction.floorplan import camera_records, section_segments, metric_scale, estimate_floor, topdown_raster
 
 
 class FloorplanTests(unittest.TestCase):
@@ -56,6 +56,33 @@ class FloorplanTests(unittest.TestCase):
         v=np.array([[0,0,0],[2,0,0],[2,0,2],[0,0,2],[0,3,0],[2,3,0],[2,3,2]],float)
         f=np.array([[0,1,2],[0,2,3],[4,5,6]])
         self.assertAlmostEqual(estimate_floor(v,f,np.array([1.5,1.6])),0)
+
+
+class TopdownRasterTests(unittest.TestCase):
+    def raster(self, vertices, colors, cut_y=1.0):
+        return topdown_raster(np.asarray(vertices, float), np.asarray(colors, np.uint8), cut_y, np.zeros(2), 1.0, 0, (6, 6))
+
+    def test_highest_vertex_below_cut_wins(self):
+        image = self.raster([[2, .5, 2], [2, .1, 2]], [[0, 255, 0], [255, 0, 0]])
+        self.assertEqual(image.shape, (6, 6, 4))
+        self.assertEqual(image[2, 2].tolist(), [0, 255, 0, 255])
+
+    def test_vertex_above_cut_is_dropped(self):
+        image = self.raster([[2, 2, 2]], [[255, 0, 0]])
+        self.assertEqual(int(image[..., 3].max()), 0)
+
+    def test_single_pixel_gap_filled_wide_gap_kept(self):
+        cells = [(x, z) for x in range(5) for z in range(5) if (x, z) != (2, 2)]
+        colors = [[10 * x, 10 * z, 100] for x, z in cells]
+        image = self.raster([[x, 0, z] for x, z in cells], colors)
+        neighbours = [[10 * x, 10 * z, 100] for x in (1, 2, 3) for z in (1, 2, 3) if (x, z) != (2, 2)]
+        self.assertEqual(image[2, 2, 3], 255)
+        self.assertEqual(image[2, 2, :3].tolist(), np.rint(np.mean(neighbours, 0)).astype(int).tolist())
+        self.assertEqual(int(image[:, 5, 3].max()), 0)
+
+    def test_out_of_frame_vertices_ignored(self):
+        image = self.raster([[-1, 0, 9]], [[255, 0, 0]])
+        self.assertEqual(int(image[..., 3].max()), 0)
 
 
 if __name__=='__main__':unittest.main()

@@ -94,3 +94,34 @@ def section_segments(vertices, faces, height):
         points=points[valid[usable]].reshape(-1,2,3)[:,:,[0,2]]
         result.append(points[np.linalg.norm(points[:,1]-points[:,0],axis=1)>1e-8])
     return np.concatenate(result) if result else np.empty((0,2,2),float)
+
+
+def topdown_raster(vertices, colors, cut_y, lo, factor, pad, size):
+    """RGBA top-down view of coloured vertices below cut_y; the highest vertex wins each pixel.
+
+    Uses the evidence-image mapping (X/Z - lo) * factor + pad. Only single-pixel splat gaps
+    (an empty pixel with >=5 of 8 neighbours filled) are filled; unseen areas stay transparent.
+    """
+    width, height = int(size[0]), int(size[1])
+    vertices = np.asarray(vertices, float); colors = np.asarray(colors)[:, :3]
+    keep = np.isfinite(vertices).all(1) & (vertices[:, 1] < cut_y)
+    vertices, colors = vertices[keep], colors[keep]
+    order = np.argsort(vertices[:, 1], kind='stable')
+    pixel = np.rint((vertices[order][:, [0, 2]] - np.asarray(lo, float)) * factor + pad).astype(np.int64)
+    inside = (pixel[:, 0] >= 0) & (pixel[:, 0] < width) & (pixel[:, 1] >= 0) & (pixel[:, 1] < height)
+    pixel, order = pixel[inside], order[inside]
+    image = np.zeros((height, width, 4), np.uint8)
+    # Fancy assignment keeps the last write per pixel; ascending height means the highest wins.
+    image[pixel[:, 1], pixel[:, 0], :3] = colors[order]
+    image[pixel[:, 1], pixel[:, 0], 3] = 255
+    filled = image[..., 3] > 0
+    padded_mask = np.pad(filled, 1).astype(np.int32)
+    padded_rgb = np.pad(image[..., :3].astype(np.int32), ((1, 1), (1, 1), (0, 0)))
+    count = sum(padded_mask[1 + dy:height + 1 + dy, 1 + dx:width + 1 + dx]
+                for dy in (-1, 0, 1) for dx in (-1, 0, 1) if dy or dx)
+    total = sum(padded_rgb[1 + dy:height + 1 + dy, 1 + dx:width + 1 + dx]
+                for dy in (-1, 0, 1) for dx in (-1, 0, 1) if dy or dx)
+    gap = ~filled & (count >= 5)
+    image[gap, :3] = np.rint(total[gap] / count[gap, None]).astype(np.uint8)
+    image[gap, 3] = 255
+    return image
