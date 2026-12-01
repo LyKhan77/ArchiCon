@@ -1,5 +1,32 @@
 # Progres eksekusi — 26 Oktober 2026
 
+## GPU surface quality on `lantai3-pt1-loop2` — 1 December 2026
+
+- **v003, the 504 defaults on the GPU path.**
+  - S05: 91 s, 6.2 GiB.
+  - S06 (GPU evidence + TSDF): 174 s, 2.4 GiB GPU. The adaptive tolerance has a median of 3.5% and a p90 of 9.3%, against the fixed 12% before.
+  - Pixels rejected as contradictions: 1.08 M, up from 0.43 M.
+  - Coverage mesh: 5.39 M triangles, down from 5.62 M.
+- **Measurements.** Experiment stages `X05_*` and `X06_*` ran through StageRunner, with the GPU lock and guards, on the same cameras.
+
+  | Run | Result |
+  |---|---|
+  | DA3 504 | gap 1: 0.57% / 97%; gap 10: 3.9% / 60%; 6.2 GiB |
+  | DA3 756 | gap 1: 0.45% / 98%; gap 10: 2.2% / 85%; 11.6 GiB; 96 s |
+  | TSDF /80 on 756 depth | 4.34 M triangles; 2.8 GiB GPU; 3.9 GiB RSS |
+  | TSDF /120 | 11.8 M triangles; 6.0 GiB GPU; 5.4 GiB RSS |
+  | TSDF /160 | Open3D CUDA "illegal memory access" during integration |
+
+  - Divisor /120 first exceeded the 6 GiB host budget in the mesh export. Open3D's topology statistics were the cause, so they were replaced by NumPy/SciPy statistics with matching results.
+- **v004.**
+  - Settings: `loop2` job processing changed to 756 / 120 / 8 neighbours / viewer divisor 650. The previous values are kept in `processing_history`.
+  - S05: 139 s, 11.6 GiB.
+  - S06: 190 s, 11.8 M triangles.
+  - Viewer mesh: 4.0 M triangles.
+  - Sizes: HTML 108.5 MB, up from 43.9 MB in v003; `mesh/main.glb` 241 MB.
+  - The user's visual review is pending.
+- **A rerun found that the loop-check decision was bound to the pairs run ID.** S03L had rerun after shared-module edits and produced byte-identical evidence, so the binding is now the evidence SHA.
+
 ## Top-down colour map on `lantai3-pt1-loop2` — 1 December 2026
 
 - `repackage --job-id lantai3-pt1-loop2 --rebuild` restarted the finished server worker. S02, S03, S03_continuity, S03L, S05 depth, S06 and S06R were reused; only S06G_global and S07_tour ran again (CPU, no GPU).

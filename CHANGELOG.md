@@ -4,6 +4,21 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 
 ## [Unreleased]
 
+### GPU surface quality — 2026-12-01
+
+- **S05 resolution is configurable.** DA3 reads `processing.depth_resolution`, which was previously hard-coded to 504. S06 reads the depth run's own resolution back. The default is now 756.
+  - Measured on `lantai3-pt1-loop2`: neighbouring-frame agreement 0.45% versus 0.57%, and 10-frame agreement 85% versus 60% of pixels within 5%.
+  - Peak GPU memory 11.6 GiB, inside the 14 GiB budget.
+- **S06 runs on the GPU.**
+  - The multi-view evidence uses torch CUDA, with 8 time neighbours (`processing.multiview_neighbors`).
+  - The fixed 12% tolerance is replaced by a tolerance per frame pair: 3 × 1.4826 × MAD of the pair's own relative residuals. On `loop2` the median tolerance is 3.5% at 504 and 2.8% at 756.
+  - TSDF uses Open3D `VoxelBlockGrid` on CUDA. The CPU path stays as the fallback.
+  - The default voxel divisor is 120, the finest that fits the host and GPU guards: 11.8 M triangles, 6.0 GiB GPU, 5.4 GiB host RSS. Divisor 160 crashed inside Open3D CUDA.
+- **Mesh topology statistics** are computed with NumPy and SciPy instead of Open3D edge maps, which exceeded the 6 GiB host budget on fine meshes.
+- **S06 logs host RSS per phase.**
+- **`depth_consistency.py`** reports multi-view depth agreement.
+- **Loop-check decisions** bind to the SHA of the pair evidence, so a rerun that reproduces identical evidence keeps the user's decision.
+
 ### Top-down colour map on the denah — 2026-12-01
 
 - S07 now writes `<component>-topdown.png` for every component, including the combined `architecture` group. It is a colour view from above of the source mesh below a ceiling cut at the top section height (floor + 1.55 × median camera height), so the cut adapts to each capture. The highest surface wins each pixel; only single-pixel splat gaps are filled and unseen areas stay transparent.
