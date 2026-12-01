@@ -60,6 +60,29 @@ class LingbotPilotMapTests(unittest.TestCase):
         self.assertEqual(gltf['accessors'][0]['max'], [1, 2, 3])
         self.assertEqual(len(data) % 4, 0)
 
+    def test_unrotate_restores_portrait_geometry(self):
+        module = pilot()
+        rng = np.random.default_rng(1)
+        height, width = 7, 4  # portrait original
+        K = np.array([[[50., 0, 1.7], [0, 60., 3.2], [0, 0, 1]]], np.float32)
+        angle = np.radians(15)
+        R = np.array([[np.cos(angle), -np.sin(angle), 0], [np.sin(angle), np.cos(angle), 0], [0, 0, 1]])
+        w2c = np.c_[R, [.2, .1, .3]][None].astype(np.float32)
+        depth = rng.uniform(1, 3, (1, height, width, 1)).astype(np.float32)
+        images = rng.integers(0, 255, (1, height, width, 3), dtype=np.uint8)
+        expected = module.unproject(depth, K, w2c)
+        # Build what the model would see for the frame rotated 90 degrees clockwise.
+        to_rotated = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]], np.float32)
+        K_rot = np.array([[[60., 0, height - 1 - 3.2], [0, 50., 1.7], [0, 0, 1]]], np.float32)
+        rotated = dict(images=np.rot90(images, k=-1, axes=(1, 2)), depth=np.rot90(depth, k=-1, axes=(1, 2)),
+                       intrinsic=K_rot, extrinsic_w2c=to_rotated @ w2c)
+        self.assertTrue(np.allclose(module.unproject(rotated['depth'], K_rot, rotated['extrinsic_w2c']),
+                                    np.rot90(expected, k=-1, axes=(1, 2)), atol=1e-4))
+        back = module.unrotate(rotated)
+        self.assertTrue(np.array_equal(back['images'], images))
+        self.assertTrue(np.allclose(back['intrinsic'], K) and np.allclose(back['extrinsic_w2c'], w2c, atol=1e-6))
+        self.assertTrue(np.allclose(module.unproject(back['depth'], back['intrinsic'], back['extrinsic_w2c']), expected, atol=1e-4))
+
 
 if __name__ == '__main__':
     unittest.main()
