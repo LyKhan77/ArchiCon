@@ -47,6 +47,19 @@ class LingbotPilotMapTests(unittest.TestCase):
         exact = module.unproject(np.full((1, 6, 8, 1), 2.0), K, w2c)[0, 3, 4]
         self.assertTrue(np.allclose(R @ exact + w2c[0, :, 3], [0, 0, 2.0], atol=1e-5))
 
+    def test_points_glb_is_valid_binary_gltf(self):
+        import json, struct
+        module = pilot()
+        data = module.points_glb(np.array([[0, 0, 0], [1, 2, 3]], np.float32), np.array([[255, 0, 0], [0, 255, 0]], np.uint8))
+        magic, version, total = struct.unpack('<4sII', data[:12])
+        self.assertEqual((magic, version, total), (b'glTF', 2, len(data)))
+        length, kind = struct.unpack('<I4s', data[12:20])
+        gltf = json.loads(data[20:20 + length])
+        self.assertEqual(kind, b'JSON'); self.assertEqual(gltf['meshes'][0]['primitives'][0]['mode'], 0)
+        self.assertEqual([a['count'] for a in gltf['accessors']], [2, 2])
+        self.assertEqual(gltf['accessors'][0]['max'], [1, 2, 3])
+        self.assertEqual(len(data) % 4, 0)
+
 
 if __name__ == '__main__':
     unittest.main()

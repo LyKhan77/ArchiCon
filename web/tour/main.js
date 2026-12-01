@@ -101,6 +101,12 @@ async function loadModel(component) {
   if (!models.has(component.id)) {
     const promise = loader.parseAsync(decodeGLB(component.embedded_glb), '').then((gltf) => {
       gltf.scene.traverse((object) => {
+        if (object.isPoints) {
+          // Point clouds (experiment tours): fixed screen-size dots with their recorded colours.
+          object.material.dispose();
+          object.material = new THREE.PointsMaterial({ vertexColors: !!object.geometry.getAttribute('color'), size: 2, sizeAttenuation: false });
+          return;
+        }
         if (!object.isMesh) return;
         const old = Array.isArray(object.material) ? object.material : [object.material];
         object.material = new THREE.MeshBasicMaterial({

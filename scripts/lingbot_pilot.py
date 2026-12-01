@@ -133,6 +133,75 @@ def floor_height(heights, camera_heights):
     return float(below[(below >= edges[peak]) & (below < edges[peak + 1])].mean())
 
 
+def points_glb(positions, colors):
+    """Minimal glTF 2.0 binary with one POINTS primitive (POSITION float32, COLOR_0 normalized RGBA8)."""
+    import struct
+    import numpy as np
+    positions = np.ascontiguousarray(positions, np.float32)
+    rgba = np.ascontiguousarray(np.c_[colors, np.full(len(colors), 255)], np.uint8)
+    blob = positions.tobytes() + rgba.tobytes()
+    gltf = dict(asset=dict(version='2.0'), scene=0, scenes=[dict(nodes=[0])], nodes=[dict(mesh=0)],
+                meshes=[dict(primitives=[dict(attributes=dict(POSITION=0, COLOR_0=1), mode=0)])],
+                buffers=[dict(byteLength=len(blob))],
+                bufferViews=[dict(buffer=0, byteOffset=0, byteLength=positions.nbytes),
+                             dict(buffer=0, byteOffset=positions.nbytes, byteLength=rgba.nbytes)],
+                accessors=[dict(bufferView=0, componentType=5126, count=len(positions), type='VEC3',
+                                min=positions.min(0).tolist(), max=positions.max(0).tolist()),
+                           dict(bufferView=1, componentType=5121, normalized=True, count=len(rgba), type='VEC4')])
+    text = json.dumps(gltf, separators=(',', ':')).encode()
+    text += b' ' * (-len(text) % 4); blob += b'\0' * (-len(blob) % 4)
+    total = 12 + 8 + len(text) + 8 + len(blob)
+    return (struct.pack('<4sII', b'glTF', 2, total) + struct.pack('<I4s', len(text), b'JSON') + text
+            + struct.pack('<I4s', len(blob), b'BIN\0') + blob)
+
+
+def voxel_sample(points, colors, voxel, limit):
+    """One point per voxel; a seeded random subset when still above the limit."""
+    import numpy as np
+    keys = np.floor((points - points.min(0)) / voxel).astype(np.int64)
+    keys = (keys[:, 0] * (keys[:, 1].max() + 1) + keys[:, 1]) * (keys[:, 2].max() + 1) + keys[:, 2]
+    _, first = np.unique(keys, return_index=True)
+    if len(first) > limit:
+        first = np.sort(np.random.default_rng(0).choice(first, limit, replace=False))
+    return points[first], colors[first]
+
+
+def tour_files(out, display, colors, basis, c2w, data, manifest, floor, cut, map_plan):
+    """tour-data.json + lingbot-points.glb in viewer axes (X, Y up, Z), for web/build.mjs."""
+    import numpy as np
+    frames = {Path(f['image_path']).name: f for f in json.loads(Path(manifest).read_text())['frames']}
+    lo3, hi3 = np.percentile(display, [.5, 99.5], axis=0)
+    inside = ((display >= lo3) & (display <= hi3)).all(1)
+    points, rgb = voxel_sample(display[inside], colors[inside], float(np.max(hi3 - lo3)) / 1500, 3_000_000)
+    (out / 'lingbot-points.glb').write_bytes(points_glb(points, rgb))
+    axes = np.eye(4); axes[:3, :3] = basis
+    height = data['images'].shape[1]
+    cameras, path = [], []
+    for i, name in enumerate(data['names']):
+        frame = frames[str(name)]
+        pose = axes @ c2w[i] @ np.diag([1, -1, -1, 1])
+        fov = float(np.degrees(2 * np.arctan(height / (2 * float(data['intrinsic'][i][1][1])))))
+        cameras.append(dict(frame_id=frame['frame_id'], time=float(frame['timestamp_seconds']), matrix=pose.tolist(),
+                            position=pose[:3, 3].tolist(), vertical_fov_degrees=fov))
+    order = sorted(range(len(cameras)), key=lambda i: cameras[i]['time'])
+    cameras = [cameras[i] for i in order]
+    for i, camera in enumerate(cameras):
+        path.append(dict(point=[camera['position'][0], camera['position'][2]], time=camera['time'], index=i,
+                         break_before=i == 0 or camera['time'] - cameras[i - 1]['time'] > 2))
+    component = dict(id='lingbot', name='LingBot-Map V1 · titik', mesh_file='lingbot-points.glb',
+                     bounds=[lo3.tolist(), hi3.tolist()], floor_y=floor, ceiling_y=float(hi3[1]), cameras=cameras,
+                     floorplan=dict(map_plan, segments=[], path=path), meters_per_unit=None,
+                     stats=dict(viewer_points=len(points), viewpoints=len(cameras)))
+    tour = dict(schema_version=1, title='Pilot LingBot-Map · lantai3-pt1-loop2', source='LingBot-Map V1-long pilot (titik, bukan mesh)',
+                components=[component], coverage={},
+                limitations=['Pilot eksperimen: titik dari depth LingBot-Map, bukan mesh TSDF.',
+                             'Skala relatif LingBot; arah atas dari rata-rata sumbu kamera.',
+                             'Frame dipotong persegi 518×518 oleh preprocessing LingBot; tepi gambar hilang.',
+                             'Keyframe interval 8 karena batas VRAM; semua frame tetap mendapat pose dan depth.'])
+    (out / 'tour-data.json').write_text(json.dumps(tour) + '\n')
+    return len(points)
+
+
 def make_map(args):
     import cv2
     import numpy as np
@@ -171,9 +240,15 @@ def make_map(args):
     path = image.copy()
     cv2.polylines(path, [trail.reshape(-1, 1, 2)], False, (15, 98, 254, 255), 2, cv2.LINE_AA)
     cv2.imwrite(str(out / 'lingbot-topdown-path.png'), cv2.cvtColor(path, cv2.COLOR_RGBA2BGRA))
+    viewer_points = None
+    if args.manifest:
+        geometry_lo, geometry_hi = np.percentile(display[below][:, [0, 2]], [.5, 99.5], axis=0)
+        plan = dict(bounds=[geometry_lo.tolist(), geometry_hi.tolist()], topdown_file='lingbot-topdown.png', topdown_cut_y=cut,
+                    image_bounds=[(lo - pad / factor).tolist(), (lo + (np.array(size) - 1 - pad) / factor).tolist()])
+        viewer_points = tour_files(out, display, colors, basis, c2w, data, workspace(args.manifest), floor, cut, plan)
     report = dict(stage='lingbot_pilot_map', predictions=args.predictions, pixel_stride=step, conf_threshold=args.conf_threshold,
                   points_kept=int(keep.sum()), points_total=int(len(keep)), floor=floor, cut=cut,
-                  cut_policy='floor + 1.55 x median camera height above floor (S07 rule)', image_size=size,
+                  cut_policy='floor + 1.55 x median camera height above floor (S07 rule)', image_size=size, viewer_points=viewer_points,
                   units='arbitrary LingBot scale')
     (out / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps(report))
@@ -186,6 +261,7 @@ def main():
     run.add_argument('--gpu', required=True); run.add_argument('--budget-gib', type=float, default=14)
     draw = sub.add_parser('map'); draw.add_argument('--predictions', required=True); draw.add_argument('--output', required=True)
     draw.add_argument('--pixel-stride', type=int, default=2); draw.add_argument('--conf-threshold', type=float, default=1.5)
+    draw.add_argument('--manifest', help='S02 frame_manifest.json; also writes tour-data.json and a points GLB')
     args = parser.parse_args()
     (infer if args.action == 'infer' else make_map)(args)
     return 0
