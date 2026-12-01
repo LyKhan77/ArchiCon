@@ -1,5 +1,11 @@
 # Progres eksekusi — 26 Oktober 2026
 
+## Top-down colour map on `lantai3-pt1-loop2` — 1 December 2026
+
+- `repackage --job-id lantai3-pt1-loop2 --rebuild` restarted the finished server worker. S02, S03, S03_continuity, S03L, S05 depth, S06 and S06R were reused; only S06G_global and S07_tour ran again (CPU, no GPU).
+- New delivery `end_product/lantai3-pt1-loop2/v002`; v001 is unchanged. `denah/main-topdown.png` is 2.26 MB beside `main.png` (0.23 MB) and `main.svg`. The job has one component, so there is no separate `architecture` map.
+- Visual review of the map is pending with the user; the map is not accepted quality evidence.
+
 ## Pembersihan workspace — 25 November 2026
 
 Atas persetujuan pengguna, folder job, produk `end_product` dan run eksperimen lepas berikut dihapus dari lokal dan server: 16 job lama Oktober (lantai2_part4, lantai3_adaptive, aligned, dense, global, part1, part2_1023, longseq_baseline, stationary-test, workshop_1028), `lantai3-videopanjang-v2`, E1 `A001`, E2 `A001`, serta run `*_l3p2_*`, `bench_*` dan `*_glass*`. Yang disimpan: `lantai3-videopanjang`, `lantai3-videopanjang-v3`, `workshop-lantai3-pt1`, E1 `A002`, `outputs/archive`, `end_product/part1`, `part2` dan cache layout. Bagian riwayat di bawah tetap menjadi catatan, tetapi file bukti run yang dihapus tidak tersedia lagi.
