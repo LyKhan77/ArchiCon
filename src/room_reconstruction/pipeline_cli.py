@@ -203,12 +203,13 @@ def obtain_bundle(root,job):
     return bundle
 
 
-def process_server(root,job,*,detach=False):
+def process_server(root,job,*,detach=False,rebuild=False):
     controller_progress(root,job,'transfer')
     prepare_server(root,job)
     controller_progress(root,job,'processing')
     status=worker_state(job)
-    if status['execution_status']=='complete':
+    # A rebuild restarts a finished worker: unchanged stages are reused, changed code reruns.
+    if status['execution_status']=='complete' and not rebuild:
         controller_progress(root,job,'downloading')
         return obtain_bundle(root,job)
     stale=None
@@ -393,6 +394,7 @@ def main(root,argv=None):
         if name=='apply-review':command.add_argument('--review-file',required=True)
         if name=='loop-check':command.add_argument('--decision',required=True,choices=['approved','rejected'])
         if name=='compact':command.add_argument('--dry-run',action='store_true')
+        if name=='repackage':command.add_argument('--rebuild',action='store_true')
     args=parser.parse_args(argv)
     try:
         if args.action=='run':
@@ -429,6 +431,11 @@ def main(root,argv=None):
                 if (current.get('execution_status')!='completed' or current.get('review_status')!='pending'
                         or current.get('refinement_pending') or current.get('review_round')):
                     raise ValueError('Repackage requires a completed job whose round-0 review is still pending')
+                if args.rebuild:
+                    # Compacted S05 attempts would recompute on GPU, which needs the user's explicit confirmation.
+                    if (directory/'compaction').is_dir():
+                        raise ValueError('Rebuild refused: job was compacted, so depth would recompute on GPU; use resume after confirming GPU')
+                    return complete_job(root,job,process_server(root,job,rebuild=True))
                 from .pipeline_delivery import verify_bundle
                 bundle=json.loads((directory/'review-bundle.json').read_text())
                 verify_bundle(root,bundle,input_sha256=job['input_sha256'])

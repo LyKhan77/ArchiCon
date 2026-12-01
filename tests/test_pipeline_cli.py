@@ -57,6 +57,37 @@ class PipelineCLITests(unittest.TestCase):
             self.assertEqual(complete.call_args.args[1], job)
             self.assertEqual(complete.call_args.args[2], {'job_id': 'job', 'components': [{'id': 'main'}]})
 
+    def test_process_server_rebuild_restarts_completed_worker(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve(); (root / 'outputs/jobs/job').mkdir(parents=True)
+            job = dict(job_id='job', transport={'mode':'local'}, delivery_root='end_product')
+            states = [{'execution_status':'complete', 'updated_at':'old'}, {'execution_status':'complete', 'updated_at':'new'}]
+            with patch('room_reconstruction.pipeline_cli.prepare_server'), \
+                    patch('room_reconstruction.pipeline_cli.worker_state', side_effect=states), \
+                    patch('room_reconstruction.pipeline_cli.time.sleep'), \
+                    patch('room_reconstruction.pipeline_cli.start_worker') as start, \
+                    patch('room_reconstruction.pipeline_cli.obtain_bundle', return_value={'job_id':'job'}):
+                self.assertEqual(process_server(root, job, rebuild=True), {'job_id':'job'})
+            start.assert_called_once_with(job)
+
+    def test_repackage_rebuild_reruns_server_stages(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve(); job = self._repackage_job(root)
+            fresh = {'job_id': 'job', 'components': [{'id': 'main'}], 'tour_run': 'new'}
+            with patch('room_reconstruction.pipeline_cli.process_server', return_value=fresh) as server, \
+                    patch('room_reconstruction.pipeline_cli.complete_job', return_value=0) as complete:
+                self.assertEqual(main(root, ['repackage', '--job-id', 'job', '--rebuild']), 0)
+            server.assert_called_once()
+            self.assertTrue(server.call_args.kwargs['rebuild'])
+            self.assertEqual(complete.call_args.args[2], fresh)
+
+    def test_repackage_rebuild_refuses_compacted_job(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve(); self._repackage_job(root)
+            atomic_json(root / 'outputs/jobs/job/compaction/compaction-001.json', {'bytes': {'total': 1}})
+            with patch('room_reconstruction.pipeline_cli.process_server', side_effect=AssertionError('rebuilt')):
+                self.assertNotEqual(main(root, ['repackage', '--job-id', 'job', '--rebuild']), 0)
+
     def test_repackage_refuses_incomplete_or_decided_job(self):
         for status in ({'execution_status': 'running'}, {'review_status': 'passed'},
                        {'refinement_pending': {'review_file': 'x'}}, {'review_round': 1}):

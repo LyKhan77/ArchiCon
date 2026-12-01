@@ -8,7 +8,7 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 
 - S07 now writes `<component>-topdown.png` for every component, including the combined `architecture` group. It is a colour view from above of the source mesh below a ceiling cut at the top section height (floor + 1.55 × median camera height), so the cut adapts to each capture. The highest surface wins each pixel; only single-pixel splat gaps are filled and unseen areas stay transparent.
 - The image uses the same pixel mapping as the denah evidence image. The HTML Denah tab shows it under the wall lines and the camera path, with a **Peta warna** toggle (on by default; disabled for older bundles). Deliveries copy it to `denah/<component>-topdown.png`.
-- CPU only; no change to cameras, depth or TSDF. Existing jobs get the map from a new S07 attempt and delivery version.
+- CPU only; no change to cameras, depth or TSDF. Existing jobs get the map with `run_pipeline.py repackage --job-id JOB --rebuild`: the server worker restarts, reuses every unchanged stage, recomputes the stages whose code changed (here S06G and S07) and writes a new delivery version. It refuses a compacted job, because depth would recompute on GPU.
 
 ### Storage compaction for finished jobs — 2026-12-01
 
