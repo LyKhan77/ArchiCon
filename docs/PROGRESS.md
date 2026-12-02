@@ -58,19 +58,24 @@
 
 Against the 97% gap-1 reference, a rigid pose correction can close at most about 5 points. The rest of the revisit disagreement is view-dependent DA3 depth, which is not rigid. Ownership fusion (Phase 3, one owner per area) is the designed answer to that.
 
-**Results.** "Junction" means adjacent frames from different components.
+**Review fixes (`869eded`).**
+- Odometry edges without overlap get the median information of the overlapping ones, and stay out of the gate reference.
+- Every ICP edge is scored (fitness, RMSE, information) at the revisit reach, so junctions are compared like for like with odometry.
+- Agreement gates also require that a move keeps at least half of the overlapping pixels.
+
+**Results.** "Junction" means adjacent frames from different components. The junction figures are **in-sample and optimistic**: the same pairs set the junction reach and decided which junction edges to keep.
 
 | Job | Graph | Junction within 5% (median error) | Revisit within 5% | Gap 1 | Gap 10 |
 |---|---|---|---|---|---|
 | `lantai3-pt1-baseline2`, before | — | 27.7% (11.2%) | 65.7% | 96.6% | 82.1% |
-| `lantai3-pt1-baseline2`, after (phase2-004) | 12 odometry, 2/5 junctions, 0/3 loops | **83.1% (3.5%)** | 65.7% | 96.6% | 83.7% |
-| `lantai3-pt1-loop2`, before = after (phase2-005) | 11 odometry, loops rejected by the graph gate | — | 64.3% | 97.8% | 72.6% |
+| `lantai3-pt1-baseline2`, after (phase2-005) | 12 odometry, 4/5 junctions, 0/3 loops | **77.6% (3.0%)**, in-sample | 65.7% | 96.6% | 83.7% |
+| `lantai3-pt1-loop2`, before = after (phase2-006) | 11 odometry, loops rejected by the graph gate | — | 64.3% | 97.8% | 72.6% |
 
 - **Junctions:** the `component_001` ↔ `component_002` junctions align. The `component_002` ↔ `main` junction has no overlap even at 57 cm (fitness 0.01), so that group keeps its LingBot placement relative to `main`.
 
 **Gate reading.**
 - Placement: passed (299/326 frames in one world).
-- Junctions: 27.7% → 83.1%.
+- Junctions: 27.7% → 77.6% (in-sample).
 - Gap 1: did not drop.
 - Revisit agreement: not raised. The cause is non-rigid depth, not pose, and pose refinement cannot fix it.
 
