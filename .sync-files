@@ -194,3 +194,5 @@ src/room_reconstruction/ownership.py
 tests/test_ownership.py
 src/room_reconstruction/surface_stacking.py
 tests/test_surface_stacking.py
+scripts/scaffold_bridge_depth.py
+tests/test_scaffold_bridge_depth.py

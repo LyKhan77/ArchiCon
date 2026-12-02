@@ -1,0 +1,59 @@
+import importlib.util
+from pathlib import Path
+import unittest
+
+import numpy as np
+
+
+def load_script():
+    spec = importlib.util.spec_from_file_location(
+        'scaffold_bridge_depth', Path(__file__).resolve().parents[1] / 'scripts/scaffold_bridge_depth.py')
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    return module
+
+
+def pose(angle, centre):
+    a = np.radians(angle); P = np.eye(4)
+    P[:3, :3] = [[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]]
+    P[:3, 3] = centre
+    return P
+
+
+class BridgeHelperTests(unittest.TestCase):
+    def test_bridge_pose_matches_similarity_carried_pose(self):
+        # LingBot world = s R (root world) + t.
+        s, a = 2.5, np.radians(30); R = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+        t = np.array([1., -2., .5])
+        def to_lingbot(P):
+            L = np.eye(4); L[:3, :3] = R @ P[:3, :3]; L[:3, 3] = s * R @ P[:3, 3] + t
+            return L
+        anchor, bridge = np.eye(4), pose(20, (.4, -.1, .8))
+        result = load_script().bridge_pose(to_lingbot(bridge), to_lingbot(anchor), anchor, 1 / s)
+        np.testing.assert_allclose(result, bridge, atol=1e-9)
+
+    def test_bridge_windows_pad_with_nearest_placed(self):
+        bridges = list(np.arange(10) * .5)          # 0.0 .. 4.5
+        placed = list(5.0 + np.arange(30) * .5)     # 5.0 .. 19.5
+        windows = load_script().bridge_windows(bridges, placed, size=16)
+        self.assertEqual([list(b) for b, _ in windows], [[0, 1, 2, 3, 4], [5, 6, 7, 8, 9]])
+        for b, p in windows:
+            self.assertEqual(len(b) + len(p), 16)
+            self.assertEqual(list(p), list(range(11)))  # the 11 placed frames nearest in time
+            self.assertEqual(list(p), sorted(p))
+
+    def test_distortion_models(self):
+        distortion = load_script().distortion
+        K, coefficients = distortion('OPENCV', [500, 510, 320, 240, .1, -.05, .001, .002])
+        np.testing.assert_allclose(K, [[500, 0, 320], [0, 510, 240], [0, 0, 1]])
+        np.testing.assert_allclose(coefficients, [.1, -.05, .001, .002])
+        K, coefficients = distortion('SIMPLE_RADIAL', [500, 320, 240, .1])
+        np.testing.assert_allclose(K, [[500, 0, 320], [0, 500, 240], [0, 0, 1]])
+        np.testing.assert_allclose(coefficients, [.1, 0, 0, 0])
+        K, coefficients = distortion('SIMPLE_PINHOLE', [500, 320, 240])
+        np.testing.assert_allclose(coefficients, 0)
+        with self.assertRaisesRegex(ValueError, 'Unsupported camera model: FISHEYE'):
+            distortion('FISHEYE', [1, 2, 3, 4])
+
+
+if __name__ == '__main__':
+    unittest.main()

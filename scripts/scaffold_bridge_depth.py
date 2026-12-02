@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""LingBot scaffold Phase 3: DA3 depth for bridge frames (LingBot frames no COLMAP component registered).
+
+Each bridge frame is undistorted with the root camera model and takes the LingBot pose carried through the nearest
+placed frame. DA3-LARGE runs pose-conditioned in windows padded with placed neighbours (their refined Phase 2 poses),
+so the depth lands in the root world scale. Writes
+outputs/experiments/lingbot-scaffold/JOB/bridge-NNN/{<frame_id>.npz,undistorted/,report.json}.
+Run on the server with .venv-inference/bin/python.
+"""
+import argparse
+from functools import partial
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'src')); sys.path.insert(0, str(ROOT / 'scripts'))
+
+WINDOW = 16  # run_full_depth window_size_max
+
+
+def bridge_pose(lingbot_c2w_bridge, lingbot_c2w_anchor, refined_c2w_anchor, scale):
+    """Carry the LingBot motion anchor -> bridge onto the anchor's refined pose; `scale` = root units per LingBot unit."""
+    relative = np.linalg.inv(np.asarray(lingbot_c2w_anchor, float)) @ np.asarray(lingbot_c2w_bridge, float)
+    relative[:3, 3] *= scale
+    return np.asarray(refined_c2w_anchor, float) @ relative
+
+
+def bridge_windows(bridge_times, placed_times, size=WINDOW):
+    """Group bridges closer than 3 x the median frame interval, split groups above size // 2, pad with the nearest
+    placed frames in time. Returns (bridge indices, placed indices), each sorted by time."""
+    bridge_times, placed_times = np.asarray(bridge_times, float), np.asarray(placed_times, float)
+    order = np.argsort(bridge_times)
+    gap = 3 * float(np.median(np.diff(np.sort(np.r_[bridge_times, placed_times]))))
+    groups, current = [], [order[0]]
+    for a, b in zip(order[:-1], order[1:]):
+        if bridge_times[b] - bridge_times[a] <= gap:
+            current.append(b)
+        else:
+            groups.append(current); current = [b]
+    groups.append(current)
+    windows = []
+    for group in groups:
+        for part in np.array_split(group, int(np.ceil(len(group) / (size // 2)))):
+            distance = np.min(np.abs(placed_times[:, None] - bridge_times[part][None]), axis=1)
+            nearest = np.argsort(distance, kind='stable')[:size - len(part)]
+            windows.append((sorted(part.tolist(), key=lambda i: bridge_times[i]),
+                            sorted(nearest.tolist(), key=lambda i: placed_times[i])))
+    return windows
+
+
+def distortion(model, params):
+    """(K of the distorted camera, OpenCV coefficients [k1, k2, p1, p2]) for a COLMAP camera model."""
+    p = [float(x) for x in params]
+    layouts = {'PINHOLE': lambda: (p[0], p[1], p[2], p[3], []), 'SIMPLE_PINHOLE': lambda: (p[0], p[0], p[1], p[2], []),
+               'SIMPLE_RADIAL': lambda: (p[0], p[0], p[1], p[2], p[3:4]),
+               'RADIAL': lambda: (p[0], p[0], p[1], p[2], p[3:5]), 'OPENCV': lambda: (p[0], p[1], p[2], p[3], p[4:8])}
+    if model not in layouts:
+        raise ValueError('Unsupported camera model: ' + str(model))
+    fx, fy, cx, cy, coefficients = layouts[model]()
+    return np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1]]), np.r_[coefficients, np.zeros(4 - len(coefficients))]
+
+
+def sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def next_run_dir(base, prefix):
+    base.mkdir(parents=True, exist_ok=True)
+    numbers = [int(p.name.split('-')[1]) for p in base.glob(prefix + '-[0-9][0-9][0-9]')]
+    run = base / f'{prefix}-{max(numbers, default=0) + 1:03d}'
+    run.mkdir(exist_ok=False)
+    return run
+
+
+def plan_bridges(job, phase2, predictions, manifest):
+    """Bridge frames, their carried poses and the windows, from Phase 2 poses and the LingBot predictions."""
+    from room_reconstruction.pipeline_layout import job_dir, resolve_run_dir
+    from room_reconstruction.scaffold import trimmed_similarity
+    from scaffold_place_refine import centre
+    directory = job_dir(ROOT, job)
+    poses = np.load(phase2 / 'poses.npz')
+    report = json.loads((phase2 / 'report.json').read_text())
+    root = report['placement']['root']
+    rows = json.loads(Path(manifest).read_text()); rows = rows['frames'] if isinstance(rows, dict) else rows
+    by_name = {Path(r['image_path']).name: r for r in rows if r.get('image_path')}
+    data = np.load(predictions, allow_pickle=True)
+    lingbot = {}
+    for name, E in zip(data['names'], data['extrinsic_w2c']):
+        full = np.eye(4); full[:3] = np.asarray(E, float)[:3]
+        lingbot[by_name[str(name)]['frame_id']] = np.linalg.inv(full)
+    times = {r['frame_id']: float(r['timestamp_seconds']) for r in rows}
+    ids, components = [str(x) for x in poses['frame_ids']], [str(x) for x in poses['component']]
+    placed = {}
+    for k, (fid, cid) in enumerate(zip(ids, components)):
+        if fid not in placed or cid == root:
+            full = np.eye(4); full[:3] = poses['w2c_refined'][k][:3]
+            placed[fid] = dict(component=cid, c2w=np.linalg.inv(full), row=k)
+    stages = json.loads((directory / 'stages.json').read_text())
+    registered = set()
+    for name, attempts in stages.items():
+        passed = [a for a in attempts if a['status'] == 'passed']
+        if name.startswith('S05_depth_') and passed:
+            depth_report = json.loads((resolve_run_dir(ROOT, passed[-1]['run_id']) / 'report.json').read_text())
+            registered |= {a.get('frame_id') or Path(a['file']).stem for a in depth_report['artifacts']}
+    bridges = sorted((f for f in lingbot if f not in registered), key=lambda f: times[f])
+    shared = [f for f in placed if f in lingbot and placed[f]['component'] == root]
+    S, _, _ = trimmed_similarity(np.array([centre(np.linalg.inv(placed[f]['c2w'])) for f in shared]),
+                                 np.array([lingbot[f][:3, 3] for f in shared]))
+    scale = 1 / float(np.cbrt(np.linalg.det(S[:3, :3])))
+    placed_ids = sorted(placed, key=lambda f: times[f])
+    carried = {}
+    for f in bridges:
+        anchor = min(placed_ids, key=lambda p: abs(times[p] - times[f]))
+        carried[f] = dict(anchor=anchor, c2w=bridge_pose(lingbot[f], lingbot[anchor], placed[anchor]['c2w'], scale))
+    windows = bridge_windows([times[f] for f in bridges], [times[f] for f in placed_ids])
+    return dict(root=root, bridges=bridges, placed=placed, placed_ids=placed_ids, carried=carried, times=times,
+                rows={r['frame_id']: r for r in rows}, scale=scale,
+                windows=[([bridges[i] for i in b], [placed_ids[i] for i in p]) for b, p in windows])
+
+
+def camera_component(job, cid):
+    from room_reconstruction.pipeline_layout import job_dir, resolve_run_dir
+    stages = json.loads((job_dir(ROOT, job) / 'stages.json').read_text())
+    run = resolve_run_dir(ROOT, [a for a in stages['S05_depth_' + cid] if a['status'] == 'passed'][-1]['run_id'])
+    return ROOT / json.loads((run / 'report.json').read_text())['camera_component']
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--job', required=True)
+    parser.add_argument('--phase2', required=True, type=Path)
+    parser.add_argument('--predictions', required=True, type=Path)
+    parser.add_argument('--manifest', required=True, type=Path)
+    args = parser.parse_args(argv)
+    started = time.monotonic()
+    from room_reconstruction.pipeline_layout import job_dir, resolve_run_dir
+    from room_reconstruction.provenance import load_yaml
+    if Path(sys.prefix).resolve() != (ROOT / '.venv-inference').resolve():
+        raise ValueError('Use isolated .venv-inference/bin/python')
+    if 'torch' in sys.modules:
+        raise ValueError('CUDA imported before resource gate')
+    directory = job_dir(ROOT, args.job); job = json.loads((directory / 'job.json').read_text())
+    config = load_yaml(ROOT / job['machine_config'])
+    uuid = str(config.get('compute', {}).get('gpu_selector', ''))
+    if not uuid.startswith('GPU-'):
+        raise ValueError('Machine profile needs an explicit GPU UUID selector')
+    os.environ['CUDA_VISIBLE_DEVICES'] = uuid
+    for name in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'NUMEXPR_NUM_THREADS'):
+        os.environ[name] = '4'
+    os.environ.update(HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1')
+    phase2, predictions, manifest = ROOT / args.phase2, ROOT / args.predictions, ROOT / args.manifest
+    plan = plan_bridges(args.job, phase2, predictions, manifest)
+    out = next_run_dir(ROOT / 'outputs/experiments/lingbot-scaffold' / args.job, 'bridge')
+    (out / 'undistorted').mkdir()
+    # Root camera: distorted model from the component's cameras.json, undistorted K and size from undistorted/.
+    import cv2
+    component = camera_component(args.job, plan['root'])
+    distorted = json.loads((component / 'cameras.json').read_text())['frames'][0]
+    target = json.loads((component / 'undistorted/cameras.json').read_text())
+    K_dist, coefficients = distortion(distorted['camera_model'], distorted['camera_params'])
+    K_undist = np.asarray(target['frames'][0]['K'], float); size = tuple(int(v) for v in target['frames'][0]['image_size'])
+    maps = cv2.initUndistortRectifyMap(K_dist, coefficients, None, K_undist, size, cv2.CV_32FC1)
+    audit = resolve_run_dir(ROOT, [a for a in json.loads((directory / 'stages.json').read_text())['S02_audit']
+                                   if a['status'] == 'passed'][-1]['run_id'])
+    images = {}
+    for f in plan['bridges']:
+        source = cv2.imread(str(audit / plan['rows'][f]['image_path']), cv2.IMREAD_COLOR)
+        if source is None or (source.shape[1], source.shape[0]) != tuple(distorted['image_size']):
+            raise ValueError('Bridge source image missing or not at the camera size: ' + f)
+        path = out / 'undistorted' / f'{f}.jpg'
+        if not cv2.imwrite(str(path), cv2.remap(source, *maps, cv2.INTER_LINEAR)):
+            raise ValueError('Could not write undistorted bridge image: ' + f)
+        images[f] = dict(path=path, K=K_undist)
+    tables = {}
+    for f in {p for _, placed in plan['windows'] for p in placed}:
+        cid = plan['placed'][f]['component']
+        if cid not in tables:
+            comp = camera_component(args.job, cid)
+            meta = json.loads((comp / 'undistorted/cameras.json').read_text())
+            tables[cid] = (comp / 'undistorted' / meta['image_root'], {r['frame_id']: r for r in meta['frames']})
+        image_root, frames = tables[cid]
+        images[f] = dict(path=image_root / frames[f]['image_name'], K=np.asarray(frames[f]['K'], float))
+    poses = {f: plan['carried'][f]['c2w'] for f in plan['bridges']}
+    poses.update({f: plan['placed'][f]['c2w'] for f in plan['placed']})
+    # DA3 as in run_full_depth: resource guard, cached snapshot, vendored API, pose-conditioned windows.
+    from room_reconstruction.depth_da3 import validate_snapshot
+    from smoke_da3 import fresh_resource_guard
+    from run_depth_pilot import check_budget
+    from room_reconstruction.pipeline_state import FileLock
+    lock = FileLock(ROOT / 'outputs/.locks' / f'{uuid}.lock'); lock.__enter__()  # released at process exit
+    resources = fresh_resource_guard(out, config, 'resources.json')
+    registry = load_yaml(ROOT / 'configs/models.yaml')
+    cache = Path(config['paths']['model_cache']); cache = cache if cache.is_absolute() else ROOT / cache
+    checkpoint = validate_snapshot(cache, registry['models']['da3_large_legacy'])
+    sys.path.insert(0, str(ROOT / 'vendor'))
+    import torch
+    from depth_anything_3 import api
+    if torch.cuda.device_count() != 1 or os.environ['CUDA_VISIBLE_DEVICES'] != resources['selected_gpu']['uuid']:
+        raise ValueError('Expose only the selected physical GPU UUID')
+    torch.set_num_threads(4); torch.set_num_interop_threads(1); cv2.setNumThreads(1)
+    torch.cuda.set_per_process_memory_fraction(min(1., 12 * 1024 ** 3 / torch.cuda.get_device_properties(0).total_memory), 0)
+    model = api.DepthAnything3.from_pretrained(checkpoint['snapshot'], local_files_only=True, strict=True).eval().float().to('cuda:0')
+    model.input_processor = partial(model.input_processor, num_workers=2)
+    resolution = int(job.get('processing', {}).get('depth_resolution', 504))
+    artifacts, windows = [], []
+    for bridges, placed in plan['windows']:
+        order = sorted(bridges + placed, key=lambda f: plan['times'][f])
+        w2c = np.stack([np.linalg.inv(poses[f])[:3] for f in order]).astype(np.float32)
+        K = np.stack([images[f]['K'] for f in order]).astype(np.float32)
+        with torch.inference_mode():
+            prediction = model.inference([str(images[f]['path']) for f in order], extrinsics=w2c, intrinsics=K,
+                                         align_to_input_ext_scale=True, process_res=resolution,
+                                         process_res_method='upper_bound_resize', infer_gs=False, use_ray_pose=False,
+                                         ref_view_strategy='first', export_dir=None)
+        torch.cuda.synchronize(0)
+        for li, f in enumerate(order):
+            if f not in bridges:
+                continue
+            path = out / f'{f}.npz'
+            with path.open('xb') as stream:
+                np.savez_compressed(stream, depth=np.asarray(prediction.depth[li], np.float32),
+                                    conf=np.asarray(prediction.conf[li], np.float32),
+                                    K=np.asarray(prediction.intrinsics[li], np.float32),
+                                    w2c=np.asarray(prediction.extrinsics[li], np.float32),
+                                    processed_rgb=np.asarray(prediction.processed_images[li], np.uint8),
+                                    carried_c2w=poses[f])
+            depth = np.asarray(prediction.depth[li], float)
+            artifacts.append(dict(frame_id=f, file=path.name, sha256=sha256(path), anchor=plan['carried'][f]['anchor'],
+                                  timestamp_seconds=plan['times'][f], median_depth=float(np.median(depth[depth > 0]))))
+        windows.append(dict(bridges=bridges, context=placed, memory=check_budget(torch)))
+        del prediction; torch.cuda.empty_cache()
+    report = dict(stage='scaffold_bridge_depth', job=args.job, root=plan['root'], phase2=str(args.phase2),
+                  poses_sha256=sha256(phase2 / 'poses.npz'), predictions=str(args.predictions),
+                  predictions_sha256=sha256(predictions), manifest=str(args.manifest), manifest_sha256=sha256(manifest),
+                  camera_model=distorted['camera_model'], lingbot_to_root_scale=plan['scale'], process_res=resolution,
+                  bridges=len(plan['bridges']), artifacts=artifacts, windows=windows, checkpoint=checkpoint,
+                  gpu_uuid=resources['selected_gpu']['uuid'], **check_budget(torch),
+                  elapsed_seconds=round(time.monotonic() - started, 1))
+    (out / 'report.json').write_text(json.dumps(report, indent=1, default=float))
+    print(out.relative_to(ROOT))
+
+
+if __name__ == '__main__':
+    main()
