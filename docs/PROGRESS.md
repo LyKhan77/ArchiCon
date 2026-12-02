@@ -188,6 +188,11 @@ The existing job is reused (S02 from `lantai2-pt1`, its own E2 cameras, S05 at 5
 - **Holes:** covered at 2 voxels 83.7%, top-down columns lost 0.2%.
 - **Top-down map:** coverage 0.293, median grey 131. The video is darker than lantai3.
 - **Tour:** `phase3-001/tour-001.html` is 50.1 MiB (divisor 630), with 381 path cameras.
+- **Rerun with bridges after the cleanup** (`bridge-002`, `phase3-002`):
+  - 6 LingBot-only frames got DA3 depth and 2 passed the gate (the other 6 path frames belong to the rejected `component_002`);
+  - the mesh barely changes: 3.91 M triangles, stacking 0.40%, floaters 3.9% / 47.5%;
+  - `phase3-002/tour-001.html` is 50.1 MiB;
+  - `bridge-001` is the attempt stopped by the disk guard.
 
 ## LingBot scaffold Phase 2: placement and segment refinement — 2 December 2026
 
