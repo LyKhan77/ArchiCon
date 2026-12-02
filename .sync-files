@@ -178,3 +178,5 @@ CHANGELOG.md
 configs/paths.local.example.yaml
 configs/paths.server.example.yaml
 docs/SETUP.md
+src/room_reconstruction/depth_scale.py
+tests/test_depth_scale.py
