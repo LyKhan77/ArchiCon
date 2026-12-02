@@ -275,8 +275,9 @@ def main(argv=None):
             v, u = sample_pixels(keep); probe = np.zeros_like(keep); probe[v, u] = True
             bridge_samples[fid] = (keep, (v, u), world_points(bridge['depth'], bridge['K'], bridge['w2c'], probe))
             voters.append(dict(K=bridge['K'], w2c=bridge['w2c'], depth=np.where(keep, bridge['depth'], np.nan)))
-        # DA3 error grows with depth: the agreement band is 3 x the job's revisit depth error, as the Phase 2 reach.
-        relative = 3 * phase2_report['after']['revisit']['median_abs_rel']
+        # A fixed sdf_trunc band (phase3-006): floaters 2.8%, visible no-hit holes 0.5% per camera. A band growing with
+        # depth (3 x revisit error, phase3-007) kept 24% floaters; the walkway layers sit within that band of other views.
+        relative = 0.0
         free, support = visibility_votes(samples['points'], samples['rows'], voters, tsdf['sdf_trunc'], relative)
         through = seen_through(free, support)
         decisions = {k: (samples['pixels'][k], (kept & ~through)[samples['rows'] == k]) for k in range(len(frames))}
