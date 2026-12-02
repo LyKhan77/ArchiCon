@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from room_reconstruction.ownership import allowed, assign_owners, cell_index, shared_cells
+from room_reconstruction.ownership import allowed, assign_owners, cell_index, claims, conflicts, shared_cells
 
 CELL = .5
 
@@ -44,6 +44,52 @@ class OwnershipTests(unittest.TestCase):
         self.assertTrue(allowed(elsewhere, 1, CELL, owners, shared).all())
         self.assertTrue(allowed(elsewhere, -1, CELL, owners, shared, unowned_only=True).all())
         self.assertFalse(allowed(a, -1, CELL, owners, shared, unowned_only=True).any())
+
+
+def dense_plane(z, phase, spacing=.01, size=1.):
+    g = np.arange(0, size, spacing) + phase
+    a, b = np.meshgrid(g, g)
+    return np.c_[a.ravel(), b.ravel(), np.full(a.size, z)]
+
+
+@unittest.skipUnless(importlib.util.find_spec('scipy'), 'SciPy is only installed in the server geometry runtime')
+class ConflictTests(unittest.TestCase):
+    """Per-point conflicts: an offset layer leaks through cell ownership wherever it crosses into a cell its owner
+    never sampled; the conflict test masks it whatever the grid phase."""
+
+    def setup(self, offset, phase=.037, cell=.213):
+        a, b = dense_plane(.5, phase), dense_plane(.5 + offset, phase + .003)
+        points = np.r_[a, b]; segments = np.r_[np.zeros(len(a), int), np.ones(len(b), int)]
+        quality = np.r_[np.full(len(a), 2.), np.full(len(b), 1.)]
+        cells = cell_index(points, cell)
+        owners = assign_owners(cells, segments, quality)
+        claim = claims(cells, segments, quality)
+        hit = conflicts(points, segments, claim, points, segments, claim, reach=.184, tolerance=.007)
+        shared = shared_cells(points, cells, segments, owners, .007)
+        keep = np.r_[allowed(a, 0, cell, owners, shared), allowed(b, 1, cell, owners, shared)] & ~hit
+        return keep[:len(a)], keep[len(a):]
+
+    def test_offset_layer_is_masked_at_any_grid_phase(self):
+        for phase in (.0, .037, .1, .17):
+            owner, other = self.setup(.15, phase)
+            self.assertTrue(owner.all())
+            self.assertFalse(other.any())
+
+    def test_agreeing_layer_is_kept(self):
+        owner, other = self.setup(.001)
+        self.assertTrue(owner.all()); self.assertTrue(other.all())
+
+    def test_layer_beyond_reach_is_a_separate_surface(self):
+        owner, other = self.setup(.3)
+        self.assertTrue(owner.all()); self.assertTrue(other.all())
+
+    def test_bridge_layer_next_to_an_owned_surface_is_masked(self):
+        a = dense_plane(.5, .0)
+        segments = np.zeros(len(a), int); quality = np.ones(len(a)); cells = cell_index(a, .213)
+        claim = claims(cells, segments, quality)
+        bridge = dense_plane(.6, .0)
+        hit = conflicts(bridge, np.full(len(bridge), -1), np.zeros(len(bridge)), a, segments, claim, reach=.184, tolerance=.007)
+        self.assertTrue(hit.all())
 
 
 if __name__ == '__main__':

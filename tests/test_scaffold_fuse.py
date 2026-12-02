@@ -38,6 +38,15 @@ class FuseHelperTests(unittest.TestCase):
         np.testing.assert_allclose(records[2]['K'], np.eye(3))
         self.assertEqual(records[2]['image_size'], [10, 20])
 
+    def test_bridge_model_rows_are_unique_frames_preferring_root(self):
+        ids = ['a', 'a', 'b', 'c', 'c', 'd']
+        components = ['component_001', 'main', 'main', 'component_002', 'component_001', 'main']
+        times = np.array([1., 1., 2., 3., 3., 9.])
+        rows = load_script().bridge_model_rows(times, ids, components, 'main', 1.5, 3)
+        self.assertEqual([ids[k] for k in rows], ['a', 'b', 'c'])
+        self.assertEqual(components[rows[0]], 'main')
+        self.assertEqual(components[rows[2]], 'component_001')  # the larger non-root component
+
     def test_rejected_bridge_keeps_camera_but_no_geometry(self):
         script = load_script()
         reference = [dict(fitness=.6, inlier_rmse=.03), dict(fitness=.6, inlier_rmse=.03)]

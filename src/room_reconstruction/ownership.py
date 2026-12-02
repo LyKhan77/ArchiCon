@@ -38,6 +38,56 @@ def assign_owners(cells, segments, quality):
     return {_decode(code): int(segment) for code, segment in pairs[first]}
 
 
+def claims(cells, segments, quality):
+    """Per sample: the mean quality of its segment in its cell, the strength of its claim on that area.
+
+    A mean, not a sum: a cell its segment only grazes at an edge must not lose its claim for sampling fewer points.
+    """
+    codes, segments = _code(cells), np.asarray(segments, np.int64)
+    _, inverse = np.unique(np.c_[codes, segments], axis=0, return_inverse=True)
+    inverse = inverse.ravel()
+    totals = np.zeros(inverse.max() + 1 if len(codes) else 0); np.add.at(totals, inverse, np.asarray(quality, float))
+    return totals[inverse] / np.bincount(inverse)[inverse]
+
+
+def conflicts(points, segments, claim, samples, sample_segments, sample_claims, reach, tolerance):
+    """True where a point lies off another segment's surface (point-to-plane distance above `tolerance`) within
+    `reach`, and that segment's local claim is stronger (ties go to the lower segment id).
+
+    Cells alone leak an offset layer wherever it crosses into a cell its owner never sampled (about offset / cell of
+    it); this per-point test masks such a layer whatever the grid phase.
+    """
+    from scipy.spatial import cKDTree
+    points, segments, claim = np.asarray(points, float), np.asarray(segments, np.int64), np.asarray(claim, float)
+    samples, sample_segments = np.asarray(samples, float), np.asarray(sample_segments, np.int64)
+    sample_claims = np.asarray(sample_claims, float)
+    hit = np.zeros(len(points), bool)
+    for other in np.unique(sample_segments):
+        own = np.flatnonzero(sample_segments == other)
+        if len(own) < 3:
+            continue
+        test = np.flatnonzero((segments != other) & ~hit)
+        if not len(test):
+            continue
+        k = min(NEIGHBOURS, len(own))
+        distance, index = cKDTree(samples[own]).query(points[test], k=k, distance_upper_bound=reach)
+        distance, index = distance.reshape(len(test), k), index.reshape(len(test), k)
+        near = np.isfinite(distance).sum(1) >= 3
+        if not near.any():
+            continue
+        test, index, distance = test[near], index[near], distance[near]
+        found = np.isfinite(distance)
+        index = np.where(found, index, index[:, :1])  # pad misses with the nearest neighbour
+        local = samples[own][index]
+        centred = local - local.mean(1, keepdims=True)
+        normal = np.linalg.eigh(np.einsum('nki,nkj->nij', centred, centred))[1][:, :, 0]
+        off = np.abs(np.einsum('ni,ni->n', points[test] - local.mean(1), normal)) > tolerance
+        strength = np.where(found, sample_claims[own][index], -np.inf).max(1)
+        stronger = (strength > claim[test]) | ((strength == claim[test]) & (other < segments[test]))
+        hit[test[off & stronger]] = True
+    return hit
+
+
 def _owner_lookup(owners):
     if not owners:
         return np.zeros(0, np.int64), np.zeros(0, np.int64)

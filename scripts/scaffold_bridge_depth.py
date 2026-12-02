@@ -35,6 +35,8 @@ def bridge_windows(bridge_times, placed_times, size=WINDOW):
     """Group bridges closer than 3 x the median frame interval, split groups above size // 2, pad with the nearest
     placed frames in time. Returns (bridge indices, placed indices), each sorted by time."""
     bridge_times, placed_times = np.asarray(bridge_times, float), np.asarray(placed_times, float)
+    if not len(bridge_times):
+        return []
     order = np.argsort(bridge_times)
     gap = 3 * float(np.median(np.diff(np.sort(np.r_[bridge_times, placed_times]))))
     groups, current = [], [order[0]]

@@ -41,6 +41,9 @@ class BridgeHelperTests(unittest.TestCase):
             self.assertEqual(list(p), list(range(11)))  # the 11 placed frames nearest in time
             self.assertEqual(list(p), sorted(p))
 
+    def test_no_bridges_gives_no_windows(self):
+        self.assertEqual(load_script().bridge_windows([], [0., .5, 1.]), [])
+
     def test_distortion_models(self):
         distortion = load_script().distortion
         K, coefficients = distortion('OPENCV', [500, 510, 320, 240, .1, -.05, .001, .002])

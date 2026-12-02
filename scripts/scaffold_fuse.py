@@ -53,6 +53,21 @@ def all_cameras(lingbot, placed, root, bridge_K, bridge_size, times, bridges):
     return records
 
 
+def bridge_model_rows(times, ids, components, root, t, count):
+    """Rows of the `count` frames nearest in time to t, one row per frame id (root copy, then the larger component)."""
+    sizes = {c: components.count(c) for c in set(components)}
+    best = {}
+    for k in np.argsort(np.abs(np.asarray(times, float) - t), kind='stable'):
+        rank = (components[k] == root, sizes[components[k]])
+        if ids[k] not in best:
+            if len(best) == count:
+                break
+            best[ids[k]] = k
+        elif rank > (components[best[ids[k]]] == root, sizes[components[best[ids[k]]]]):
+            best[ids[k]] = k
+    return sorted(best.values(), key=lambda k: (times[k], k))
+
+
 def bridge_accepted(result, reference):
     from room_reconstruction.dense_refine import select_loop_edges
     return bool(select_loop_edges([result], reference))
@@ -129,14 +144,27 @@ def consistency(frames):
     return np.where(np.isnan(within), median, within), float(np.median(errors))
 
 
-def ownership(frames, within, cell, gap1_error):
-    from room_reconstruction.ownership import assign_owners, cell_index, shared_cells
-    points, segments, depths, confs, rows = [], [], [], [], []
+def block_mask(shape, pixels, ok):
+    """Full-resolution mask from per-sample decisions: each sample decides its SAMPLE_STRIDE block; blocks without a
+    sample stay allowed."""
+    grid = np.ones((-(-shape[0] // SAMPLE_STRIDE), -(-shape[1] // SAMPLE_STRIDE)), bool)
+    grid[pixels[0] // SAMPLE_STRIDE, pixels[1] // SAMPLE_STRIDE] = ok
+    return np.repeat(np.repeat(grid, SAMPLE_STRIDE, 0), SAMPLE_STRIDE, 1)[:shape[0], :shape[1]]
+
+
+def sample_pixels(mask):
+    grid = np.zeros_like(mask); grid[::SAMPLE_STRIDE, ::SAMPLE_STRIDE] = True
+    return np.nonzero(grid & mask)
+
+
+def ownership(frames, within, cell, gap1_error, reach):
+    from room_reconstruction.ownership import assign_owners, cell_index, claims, conflicts, shared_cells
+    points, segments, depths, confs, rows, pixels = [], [], [], [], [], []
     for k in range(len(frames)):
         frame = frames.load(k)
-        mask = np.zeros_like(frame['coverage']); mask[::SAMPLE_STRIDE, ::SAMPLE_STRIDE] = True
-        mask &= frame['coverage'] & np.isfinite(frame['depth']) & (frame['depth'] > 0)
-        points.append(world_points(frame['depth'], frame['K'], frame['w2c'], mask))
+        v, u = sample_pixels(frame['coverage'] & np.isfinite(frame['depth']) & (frame['depth'] > 0))
+        mask = np.zeros_like(frame['coverage']); mask[v, u] = True
+        points.append(world_points(frame['depth'], frame['K'], frame['w2c'], mask)); pixels.append((v, u))
         depths.append(frame['depth'][mask]); confs.append(frame['conf'][mask])
         segments.append(np.full(mask.sum(), frames.segments[k])); rows.append(np.full(mask.sum(), k))
     points, segments, depths, confs, rows = map(np.concatenate, (points, segments, depths, confs, rows))
@@ -146,11 +174,16 @@ def ownership(frames, within, cell, gap1_error):
     owners = assign_owners(cells, segments, quality)
     tolerance = gap1_error * median_depth
     shared = shared_cells(points, cells, segments, owners, tolerance)
+    claim = claims(cells, segments, quality)
+    hit = conflicts(points, segments, claim, points, segments, claim, reach, tolerance)
+    decisions = {k: (pixels[k], ~hit[rows == k]) for k in range(len(frames))}
+    samples = dict(points=points, segments=segments, claim=claim, reach=reach, tolerance=tolerance)
     per_segment = {}
     for owner in owners.values():
         per_segment[int(owner)] = per_segment.get(int(owner), 0) + 1
-    return owners, shared, dict(cell=cell, tolerance=tolerance, samples=len(points), cells=len(owners),
-                                shared_pairs=len(shared), cells_per_owner=per_segment, median_depth=median_depth)
+    return owners, shared, decisions, samples, dict(
+        cell=cell, tolerance=tolerance, reach=reach, samples=len(points), cells=len(owners), shared_pairs=len(shared),
+        conflict_samples=int(hit.sum()), cells_per_owner=per_segment, median_depth=median_depth)
 
 
 def main(argv=None):
@@ -180,7 +213,8 @@ def main(argv=None):
     parameters = json.loads((passed_run(stages, 'S06_surface_' + root) / 'parameters.json').read_text())['parameters']
     tsdf = {key: parameters[key] for key in ('voxel_length', 'sdf_trunc', 'depth_trunc')}
     within, gap1_error = consistency(frames)
-    owners, shared, owned_report = ownership(frames, within, 2 * tsdf['sdf_trunc'], gap1_error)
+    owners, shared, decisions, samples, owned_report = ownership(frames, within, 2 * tsdf['sdf_trunc'], gap1_error,
+                                                                  max_distance)
     from room_reconstruction.ownership import allowed
     plan = plan_bridges(args.job, phase2, ROOT / args.predictions, ROOT / args.manifest)
     out = next_run_dir(ROOT / 'outputs/experiments/lingbot-scaffold' / args.job, 'phase3')
@@ -197,7 +231,7 @@ def main(argv=None):
             fid = artifact['frame_id']
             with np.load(bridge_dir / artifact['file']) as z:
                 bridge = dict(depth=z['depth'], conf=z['conf'], processed_rgb=z['processed_rgb'], K=z['K'], w2c=full(z['w2c']))
-            near = np.argsort(np.abs(times - plan['times'][fid]), kind='stable')[:MODEL_NEIGHBOURS]
+            near = bridge_model_rows(times, frames.ids, frames.components, root, plan['times'][fid], MODEL_NEIGHBOURS)
             loaded = {k: frames.load(k) for k in near}
             def cloud(keys):
                 return frames_cloud(np.stack([loaded[k]['depth'] for k in keys]), np.stack([loaded[k]['K'] for k in keys]),
@@ -218,7 +252,7 @@ def main(argv=None):
                 frame = frames.load(k)
                 keep = frame['coverage'] & np.isfinite(frame['depth']) & (frame['depth'] > 0)
                 ok = allowed(world_points(frame['depth'], frame['K'], frame['w2c'], keep), int(frames.segments[k]),
-                             owned_report['cell'], owners, shared)
+                             owned_report['cell'], owners, shared) & block_mask(keep.shape, *decisions[k])[keep]
                 mask = keep.copy(); mask[keep] = ok
                 masked.setdefault(int(frames.segments[k]), [0, 0])
                 masked[int(frames.segments[k])][0] += int(keep.sum()); masked[int(frames.segments[k])][1] += int(keep.sum() - ok.sum())
@@ -227,9 +261,15 @@ def main(argv=None):
                 if not accepted:
                     continue
                 keep = np.isfinite(bridge['depth']) & (bridge['depth'] > 0) & (bridge['depth'] < tsdf['depth_trunc'])
+                from room_reconstruction.ownership import conflicts
+                v, u = sample_pixels(keep); probe = np.zeros_like(keep); probe[v, u] = True
+                points = world_points(bridge['depth'], bridge['K'], bridge['w2c'], probe)
+                clear = ~conflicts(points, np.full(len(points), -1), np.zeros(len(points)), samples['points'],
+                                   samples['segments'], samples['claim'], samples['reach'], samples['tolerance'])
                 mask = keep.copy()
                 mask[keep] = allowed(world_points(bridge['depth'], bridge['K'], bridge['w2c'], keep), -1,
-                                     owned_report['cell'], owners, shared, unowned_only=True)
+                                     owned_report['cell'], owners, shared, unowned_only=True) \
+                    & block_mask(keep.shape, (v, u), clear)[keep]
                 next(row for row in bridge_rows if row['frame_id'] == fid)['integrated_pixels'] = int(mask.sum())
                 yield bridge, mask
         def control_frames():
