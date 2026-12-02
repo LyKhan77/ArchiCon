@@ -41,5 +41,17 @@ class PlanEdgesTests(unittest.TestCase):
         self.assertEqual(loops, [(0, 4)])
 
 
+class EdgeAgreementTests(unittest.TestCase):
+    def test_edge_kept_only_when_it_raises_agreement_of_its_pairs(self):
+        # Both frames see a wall at z = 2; frame 1 is placed 0.2 too far back, so its depth lands at z = 1.8.
+        K = np.array([[50., 0, 32], [0, 50., 24], [0, 0, 1]])
+        w2c = np.stack([np.eye(4), np.eye(4)])[:, :3]; w2c[1, 2, 3] = .2
+        frames = dict(depth=np.full((2, 48, 64), 2.0), K=np.stack([K, K]), w2c=w2c)
+        segments = np.array([0, 1]); fix = np.eye(4); fix[2, 3] = .2  # maps segment 1 points onto segment 0
+        gain = load_script().raises_agreement
+        self.assertTrue(gain(frames, segments, 0, 1, fix, [(0, 1)]))
+        self.assertFalse(gain(frames, segments, 0, 1, np.eye(4), [(0, 1)]))
+
+
 if __name__ == '__main__':
     unittest.main()

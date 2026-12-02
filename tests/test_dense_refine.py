@@ -81,6 +81,15 @@ class DenseRefineTests(unittest.TestCase):
         np.testing.assert_allclose(corrections[2], np.eye(4), atol=1e-9)
         np.testing.assert_allclose(corrections[1], shift, atol=1e-6)
 
+    def test_group_without_root_aligns_internally(self):
+        from room_reconstruction.dense_refine import optimise_segments
+        info = np.eye(6) * 1000; shift = np.eye(4); shift[0, 3] = .1
+        edges = [dict(source=1, target=0, transform=np.eye(4), information=info, loop=False),
+                 dict(source=3, target=2, transform=shift, information=info, loop=False)]
+        corrections = optimise_segments(4, edges, max_distance=.2)
+        np.testing.assert_allclose(corrections[2], np.eye(4), atol=1e-9)  # the group's first node keeps its placement
+        np.testing.assert_allclose(corrections[3], shift, atol=1e-6)
+
 
 if __name__ == '__main__':
     unittest.main()

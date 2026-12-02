@@ -74,29 +74,39 @@ def optimise_segments(n, edges, max_distance):
     """Pose graph over segments; returns corrections C_k (world point p of segment k becomes C_k p), C_0 = I.
 
     Edge (source, target, transform) means transform maps source points onto target: inv(C_t) C_s ~ transform.
-    Only segments connected to segment 0 are optimised; the others keep the identity (their placement).
+    Each connected group of segments is optimised on its own with its lowest node fixed (node 0 for the root's
+    group), so a group without a link to the root still aligns internally and keeps its placement.
     """
     import open3d as o3d
     reg = o3d.pipelines.registration
-    reached, grew = {0}, True
-    while grew:
-        grew = False
-        for edge in edges:
-            ends = {int(edge['source']), int(edge['target'])}
-            if ends & reached and not ends <= reached:
-                reached |= ends; grew = True
-    order = sorted(reached); node = {k: i for i, k in enumerate(order)}
-    graph = reg.PoseGraph()
-    for _ in order:
-        graph.nodes.append(reg.PoseGraphNode(np.eye(4)))
+    group = list(range(n))
+    def find(k):
+        while group[k] != k:
+            k = group[k]
+        return k
     for edge in edges:
-        if int(edge['source']) in node:
+        a, b = sorted((find(int(edge['source'])), find(int(edge['target']))))
+        group[b] = a
+    corrections = [np.eye(4) for _ in range(n)]
+    for anchor in sorted({find(k) for k in range(n)}):
+        members = [k for k in range(n) if find(k) == anchor]
+        inside = [e for e in edges if find(int(e['source'])) == anchor]
+        if not inside:
+            continue
+        node = {k: i for i, k in enumerate(members)}
+        graph = reg.PoseGraph()
+        for _ in members:
+            graph.nodes.append(reg.PoseGraphNode(np.eye(4)))
+        for edge in inside:
             graph.edges.append(reg.PoseGraphEdge(node[int(edge['source'])], node[int(edge['target'])],
                                                  np.asarray(edge['transform'], float),
                                                  np.asarray(edge['information'], float), uncertain=bool(edge['loop'])))
-    reg.global_optimization(graph, reg.GlobalOptimizationLevenbergMarquardt(), reg.GlobalOptimizationConvergenceCriteria(),
-                            reg.GlobalOptimizationOption(max_correspondence_distance=max_distance,
-                                                         edge_prune_threshold=.25, reference_node=0))
-    poses = [np.asarray(item.pose, float) for item in graph.nodes]
-    base = np.linalg.inv(poses[0])  # keep segment 0 exactly fixed
-    return [base @ poses[node[k]] if k in node else np.eye(4) for k in range(n)]
+        reg.global_optimization(graph, reg.GlobalOptimizationLevenbergMarquardt(),
+                                reg.GlobalOptimizationConvergenceCriteria(),
+                                reg.GlobalOptimizationOption(max_correspondence_distance=max_distance,
+                                                             edge_prune_threshold=.25, reference_node=0))
+        poses = [np.asarray(item.pose, float) for item in graph.nodes]
+        base = np.linalg.inv(poses[0])  # keep the anchor exactly fixed
+        for k in members:
+            corrections[k] = base @ poses[node[k]]
+    return corrections

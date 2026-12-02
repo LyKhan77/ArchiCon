@@ -40,7 +40,8 @@ def lingbot_centres(predictions, manifest):
 def measure(depth, K, w2c, pairs, labels):
     cross = [(i, j) for i, j in pairs if labels[i] != labels[j]]
     return dict(sequence=sequence_agreement(depth, K, w2c, gaps=(1, 3, 10), step=3),
-                revisit=revisit_summary(depth, K, w2c, pairs), cross_component_revisit=revisit_summary(depth, K, w2c, cross))
+                revisit=revisit_summary(depth, K, w2c, pairs), cross_component_revisit=revisit_summary(depth, K, w2c, cross),
+                junction=revisit_summary(depth, K, w2c, junction_pairs(labels)))
 
 
 def load_components(job_directory):
@@ -87,6 +88,23 @@ def plan_edges(segments, labels, pairs):
     return odometry, junctions, loops
 
 
+def raises_agreement(frames, segments, a, b, transform, pairs):
+    """True when moving segment b by `transform` (b points onto a) raises the depth agreement of `pairs`."""
+    depth, K, w2c = frames['depth'], frames['K'], frames['w2c']
+    moved = np.array(w2c, float)
+    for k in np.flatnonzero(np.asarray(segments) == b):
+        E = np.eye(4); E[:moved.shape[1]] = moved[k]
+        moved[k] = (E @ np.linalg.inv(transform))[:moved.shape[1]]
+    before = revisit_summary(depth, K, w2c, pairs)['within_5pct']
+    after = revisit_summary(depth, K, moved, pairs)['within_5pct']
+    return before is not None and after is not None and after > before
+
+
+def junction_pairs(labels):
+    """Frames adjacent in time that belong to different components."""
+    return [(k, k + 1) for k in range(len(labels) - 1) if labels[k] != labels[k + 1]]
+
+
 def refine(frames, pairs, segments, root, device):
     """Keep COLMAP odometry inside a component, register junctions and loops with ICP, optimise; per-frame w2c."""
     from room_reconstruction.dense_refine import (frames_cloud, identity_edge, optimise_segments, register_segments,
@@ -94,8 +112,12 @@ def refine(frames, pairs, segments, root, device):
     depth, K, w2c, labels = frames['depth'], frames['K'], frames['w2c'], frames['labels']
     valid = np.where(np.isfinite(depth) & (depth > 0), depth, np.nan)
     median_depth = np.nanmedian(valid.reshape(len(depth), -1), axis=1)
-    errors = [r for r in [revisit_summary(depth, K, w2c, [p])['median_abs_rel'] for p in pairs] if r is not None]
-    max_distance = 3 * float(np.median(errors)) * float(np.nanmedian(median_depth))
+    def distance(frame_pairs):  # 3 x the median relative depth error of the pairs an edge kind serves, in metres
+        errors = [r for r in [revisit_summary(depth, K, w2c, [p])['median_abs_rel'] for p in frame_pairs] if r is not None]
+        return 3 * float(np.median(errors)) * float(np.nanmedian(median_depth)) if errors else None
+    max_distance = distance(pairs)
+    adjacent = junction_pairs(labels)
+    junction_distance = distance(adjacent) or max_distance
     voxel = max_distance / 4
     ids = sorted(set(int(s) for s in segments))
     # Node 0 is the root component's first segment, so the root world (and its scale) stays fixed.
@@ -103,22 +125,30 @@ def refine(frames, pairs, segments, root, device):
     order = [first_root] + [s for s in ids if s != first_root]
     node = {s: k for k, s in enumerate(order)}
     clouds = {s: frames_cloud(depth[segments == s], K[segments == s], w2c[segments == s], voxel, device) for s in ids}
-    planned_odometry, junction_pairs, loop_pairs = plan_edges(segments, labels, pairs)
+    planned_odometry, planned_junctions, loop_pairs = plan_edges(segments, labels, pairs)
     odometry = [dict(identity_edge(clouds[b], clouds[a], max_distance, device), source=node[b], target=node[a], loop=False)
                 for a, b in planned_odometry]
-    def registered(pairs_):
-        return [dict(register_segments(clouds[b], clouds[a], max_distance, device), source=node[b], target=node[a], loop=True)
-                for a, b in pairs_]
-    junctions, loops = registered(junction_pairs), registered(loop_pairs)
-    kept_junctions, kept_loops = select_loop_edges(junctions, odometry), select_loop_edges(loops, odometry)
+    def registered(segment_pairs, frame_pairs, reach):
+        rows = []
+        for a, b in segment_pairs:
+            result = register_segments(clouds[b], clouds[a], reach, device)
+            served = [(i, j) for i, j in frame_pairs if {int(segments[i]), int(segments[j])} == {a, b}]
+            rows.append(dict(result, source=node[b], target=node[a], loop=True,
+                             raises=raises_agreement(frames, segments, a, b, result['transform'], served)))
+        return rows
+    junctions = registered(planned_junctions, adjacent, junction_distance)
+    loops = registered(loop_pairs, pairs, max_distance)
+    # An ICP edge is kept when it overlaps as well as the job's odometry and raises the agreement of its own pairs.
+    kept_junctions = [r for r in select_loop_edges(junctions, odometry) if r['raises']]
+    kept_loops = [r for r in select_loop_edges(loops, odometry) if r['raises']]
     corrections = optimise_segments(len(order), odometry + kept_junctions + kept_loops, max_distance)
     refined = np.stack([np.asarray(E, float) @ np.linalg.inv(corrections[node[int(s)]]) for E, s in zip(w2c, segments)])
     shift = [float(np.linalg.norm(c[:3, 3])) for c in corrections]
     moved = [k for k, c in enumerate(corrections) if not np.allclose(c, np.eye(4))]
     def stats(rows):
-        return [dict(t=round(float(np.linalg.norm(r['transform'][:3, 3])), 3), fitness=round(r['fitness'], 3),
-                     rmse=round(r['inlier_rmse'], 4)) for r in rows]
-    return refined, dict(max_distance=max_distance, voxel=voxel, segments=len(ids), odometry=len(odometry),
+        return [dict(source=order[r['source']], target=order[r['target']], fitness=round(r['fitness'], 3),
+                     rmse=round(r['inlier_rmse'], 4), raises=r['raises']) for r in rows]
+    return refined, dict(max_distance=max_distance, junction_distance=junction_distance, voxel=voxel, segments=len(ids), odometry=len(odometry),
                          junction_candidates=len(junctions), junctions_kept=len(kept_junctions),
                          loop_candidates=len(loops), loops_kept=len(kept_loops),
                          odometry_fitness_median=float(np.median([r['fitness'] for r in odometry])) if odometry else None,
