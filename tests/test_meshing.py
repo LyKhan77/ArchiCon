@@ -38,3 +38,11 @@ class MeshTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+
+class UnitColorTests(unittest.TestCase):
+    def test_one_overshooting_vertex_does_not_darken_the_mesh(self):
+        # Open3D GPU extraction returns 0..1; one value above 1 once rescaled the whole mesh by 1/255 (black tour).
+        from room_reconstruction.meshing import unit_colors
+        colors = np.array([[.5, .6, .7], [1.0000001, 1., .2], [3., -.1, .4]])
+        np.testing.assert_allclose(unit_colors(colors), [[.5, .6, .7], [1., 1., .2], [1., 0., .4]])

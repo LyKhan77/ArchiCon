@@ -35,6 +35,11 @@ def integrate_mesh(frames, voxel_length, sdf_trunc, depth_trunc):
     return mesh
 
 
+def unit_colors(colors):
+    """Open3D extraction already returns 0..1 for float colour input; clip per value, never rescale the mesh."""
+    return np.clip(np.asarray(colors,float),0.0,1.0)
+
+
 def integrate_mesh_gpu(frames, voxel_length, sdf_trunc, depth_trunc, device='CUDA:0', block_resolution=8, block_count=40000):
     """Same masked RGB-D TSDF as integrate_mesh on an Open3D VoxelBlockGrid (GPU); the hash map grows as needed.
 
@@ -56,9 +61,7 @@ def integrate_mesh_gpu(frames, voxel_length, sdf_trunc, depth_trunc, device='CUD
         blocks=grid.compute_unique_block_coordinates(depth_image,intrinsic,extrinsic,1.0,float(depth_trunc),multiplier)
         grid.integrate(blocks,depth_image,color_image,intrinsic,intrinsic,extrinsic,1.0,float(depth_trunc),multiplier)
     mesh=grid.extract_triangle_mesh(weight_threshold=1.0).to_legacy()
-    colors=np.asarray(mesh.vertex_colors)
-    if len(colors) and colors.max()>1.0:
-        mesh.vertex_colors=o.utility.Vector3dVector(colors/255.0)
+    mesh.vertex_colors=o.utility.Vector3dVector(unit_colors(np.asarray(mesh.vertex_colors)))
     mesh.remove_degenerate_triangles();mesh.remove_duplicated_triangles();mesh.remove_unreferenced_vertices()
     mesh.compute_vertex_normals()
     return mesh
