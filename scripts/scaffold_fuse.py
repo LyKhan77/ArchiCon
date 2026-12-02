@@ -2,7 +2,7 @@
 """LingBot scaffold Phase 3: ownership fusion of the placed visit segments plus gated bridge frames.
 
 Reads the Phase 2 poses, each component's S05 depth and S06 coverage masks, and the bridge DA3 depth. Integrates two
-GPU TSDF meshes with the root S06 parameters: `owned` (one owner per cell, bridges only into unowned cells) and
+GPU TSDF meshes with the root S06 parameters: `owned` (rank-order ownership, bridges only where nothing is kept) and
 `control` (coverage masks only). Writes a tour component in the S06G product format and a report to
 outputs/experiments/lingbot-scaffold/JOB/phase3-NNN/. Run on the server with .venv-geometry/bin/python.
 """
@@ -157,8 +157,10 @@ def sample_pixels(mask):
     return np.nonzero(grid & mask)
 
 
-def ownership(frames, within, cell, gap1_error, reach):
-    from room_reconstruction.ownership import assign_owners, cell_index, claims, conflicts, shared_cells
+def ownership(frames, within, gap1_error, reach):
+    """Rank-order ownership over stride-4 samples; returns per-row sample decisions, the kept samples and a report."""
+    from scipy.spatial import cKDTree
+    from room_reconstruction.ownership import keep_in_rank_order
     points, segments, depths, confs, rows, pixels = [], [], [], [], [], []
     for k in range(len(frames)):
         frame = frames.load(k)
@@ -170,20 +172,30 @@ def ownership(frames, within, cell, gap1_error, reach):
     points, segments, depths, confs, rows = map(np.concatenate, (points, segments, depths, confs, rows))
     median_depth, median_conf = float(np.median(depths)), float(np.median(confs))
     quality = point_quality(depths, confs, within[rows], median_conf, median_depth)
-    cells = cell_index(points, cell)
-    owners = assign_owners(cells, segments, quality)
     tolerance = gap1_error * median_depth
-    shared = shared_cells(points, cells, segments, owners, tolerance)
-    claim = claims(cells, segments, quality)
-    hit = conflicts(points, segments, claim, points, segments, claim, reach, tolerance)
-    decisions = {k: (pixels[k], ~hit[rows == k]) for k in range(len(frames))}
-    samples = dict(points=points, segments=segments, claim=claim, reach=reach, tolerance=tolerance)
-    per_segment = {}
-    for owner in owners.values():
-        per_segment[int(owner)] = per_segment.get(int(owner), 0) + 1
-    return owners, shared, decisions, samples, dict(
-        cell=cell, tolerance=tolerance, reach=reach, samples=len(points), cells=len(owners), shared_pairs=len(shared),
-        conflict_samples=int(hit.sum()), cells_per_owner=per_segment, median_depth=median_depth)
+    kept, rank = keep_in_rank_order(points, segments, quality, reach, tolerance)
+    decisions = {k: (pixels[k], kept[rows == k]) for k in range(len(frames))}
+    replacement, _ = cKDTree(points[kept]).query(points[~kept]) if (~kept).any() else (np.zeros(0), None)
+    report = dict(tolerance=tolerance, reach=reach, samples=len(points), kept_fraction=round(float(kept.mean()), 4),
+                  rank=rank, kept_per_segment={str(s): round(float(kept[segments == s].mean()), 4) for s in rank},
+                  dropped_without_replacement_within_reach=int((replacement > reach).sum()), median_depth=median_depth)
+    return decisions, points[kept], report
+
+
+def hole_metrics(owned, control, voxel, sdf_trunc, up, sample=300000):
+    """How much of the control surface the owned mesh still covers, and the top-down columns (4 voxels wide) it lost,
+    so holes are measured, not only stacking."""
+    from scipy.spatial import cKDTree
+    c, o = np.asarray(control.vertices), np.asarray(owned.vertices)
+    pick = np.random.default_rng(0).choice(len(c), min(sample, len(c)), replace=False)
+    distance, _ = cKDTree(o).query(c[pick])
+    x = np.cross(up, [1., 0, 0]); x /= np.linalg.norm(x); y = np.cross(up, x)
+    def columns(v):
+        return set(map(tuple, np.floor(np.c_[v @ x, v @ y] / (4 * voxel)).astype(int)))
+    before, after = columns(c), columns(o)
+    return dict(covered_within_2_voxels=round(float((distance <= 2 * voxel).mean()), 4),
+                covered_within_sdf_trunc=round(float((distance <= sdf_trunc).mean()), 4),
+                topdown_columns_lost=round(len(before - after) / max(len(before), 1), 4), column_size=4 * voxel)
 
 
 def main(argv=None):
@@ -213,9 +225,8 @@ def main(argv=None):
     parameters = json.loads((passed_run(stages, 'S06_surface_' + root) / 'parameters.json').read_text())['parameters']
     tsdf = {key: parameters[key] for key in ('voxel_length', 'sdf_trunc', 'depth_trunc')}
     within, gap1_error = consistency(frames)
-    owners, shared, decisions, samples, owned_report = ownership(frames, within, 2 * tsdf['sdf_trunc'], gap1_error,
-                                                                  max_distance)
-    from room_reconstruction.ownership import allowed
+    decisions, kept_samples, owned_report = ownership(frames, within, gap1_error, max_distance)
+    from room_reconstruction.ownership import masked_by
     plan = plan_bridges(args.job, phase2, ROOT / args.predictions, ROOT / args.manifest)
     out = next_run_dir(ROOT / 'outputs/experiments/lingbot-scaffold' / args.job, 'phase3')
     times = np.array([plan['times'][f] for f in frames.ids])
@@ -251,8 +262,7 @@ def main(argv=None):
             for k in range(len(frames)):
                 frame = frames.load(k)
                 keep = frame['coverage'] & np.isfinite(frame['depth']) & (frame['depth'] > 0)
-                ok = allowed(world_points(frame['depth'], frame['K'], frame['w2c'], keep), int(frames.segments[k]),
-                             owned_report['cell'], owners, shared) & block_mask(keep.shape, *decisions[k])[keep]
+                ok = block_mask(keep.shape, *decisions[k])[keep]
                 mask = keep.copy(); mask[keep] = ok
                 masked.setdefault(int(frames.segments[k]), [0, 0])
                 masked[int(frames.segments[k])][0] += int(keep.sum()); masked[int(frames.segments[k])][1] += int(keep.sum() - ok.sum())
@@ -261,15 +271,11 @@ def main(argv=None):
                 if not accepted:
                     continue
                 keep = np.isfinite(bridge['depth']) & (bridge['depth'] > 0) & (bridge['depth'] < tsdf['depth_trunc'])
-                from room_reconstruction.ownership import conflicts
                 v, u = sample_pixels(keep); probe = np.zeros_like(keep); probe[v, u] = True
                 points = world_points(bridge['depth'], bridge['K'], bridge['w2c'], probe)
-                clear = ~conflicts(points, np.full(len(points), -1), np.zeros(len(points)), samples['points'],
-                                   samples['segments'], samples['claim'], samples['reach'], samples['tolerance'])
-                mask = keep.copy()
-                mask[keep] = allowed(world_points(bridge['depth'], bridge['K'], bridge['w2c'], keep), -1,
-                                     owned_report['cell'], owners, shared, unowned_only=True) \
-                    & block_mask(keep.shape, (v, u), clear)[keep]
+                # Bridges come last in rank and only fill areas no kept surface covers (Decision 10).
+                clear = ~masked_by(points, kept_samples, max_distance, owned_report['tolerance'], agree_allowed=False)
+                mask = keep.copy(); mask[keep] = block_mask(keep.shape, (v, u), clear)[keep]
                 next(row for row in bridge_rows if row['frame_id'] == fid)['integrated_pixels'] = int(mask.sum())
                 yield bridge, mask
         def control_frames():
@@ -289,6 +295,9 @@ def main(argv=None):
         mesh_report[name] = dict(vertices=len(vertices), triangles=len(triangles),
                                  mean_rgb=np.asarray(mesh.vertex_colors).mean(0).round(4).tolist(),
                                  stacking=stacking_fraction(vertices, triangles, cameras, max_distance))
+    up = -np.mean([camera['c2w'][:3, 1] for camera in cameras], 0); up /= np.linalg.norm(up)
+    mesh_report['owned']['holes'] = hole_metrics(meshes['owned'], meshes['control'], tsdf['voxel_length'],
+                                                 tsdf['sdf_trunc'], up)
     # Tour component in the S06G product format: GLB in the root viewer axes, root-world cameras, render manifest.
     import trimesh
     from room_reconstruction.mesh_audit import double_sided_glb
