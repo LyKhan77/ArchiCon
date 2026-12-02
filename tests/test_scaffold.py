@@ -85,6 +85,16 @@ class ScaffoldTests(unittest.TestCase):
         self.assertEqual(list(segments[:12]), [0] * 4 + [1] * 4 + [2] * 4)
         self.assertNotEqual(segments[12], segments[11])
 
+    def test_split_segments_groups_interleaved_components_per_window(self):
+        # Two COLMAP components take alternate frames over the same stretch: one segment per component per window.
+        centres = np.c_[np.arange(16) * .5, np.zeros(16), np.zeros(16)]
+        labels = np.array(['component_001', 'component_002'] * 8)
+        segments = split_segments(centres, labels, np.full(16, 1.0))  # windows of 2.0 path units = 4 frames
+        self.assertEqual(len(set(segments)), 8)
+        for s in set(segments):
+            self.assertEqual(len(set(labels[segments == s])), 1)
+            self.assertEqual((segments == s).sum(), 2)
+
 
 if __name__ == '__main__':
     unittest.main()

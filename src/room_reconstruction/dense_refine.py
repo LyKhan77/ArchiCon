@@ -1,9 +1,9 @@
 """Dense multi-frame refinement between visit segments (Open3D; GPU when available).
 
-Each visit segment becomes one world-space point cloud from many frames. Consecutive segments (odometry) and
-segments that share revisits (loops) are registered with point-to-plane ICP; a pose graph turns the edges
-into one rigid correction per segment, with segment 0 fixed. Loop edges are kept only when they are as good
-as the job's own consecutive-segment registrations.
+Each visit segment becomes one world-space point cloud from many frames. Successive segments of one component keep
+their COLMAP relative pose (identity edges, measured at identity). Junctions between components and revisit loops are
+registered with point-to-plane ICP and kept only when they overlap as well as the job's own odometry. A pose graph
+turns the edges into one rigid correction per segment, with segment 0 fixed.
 """
 import numpy as np
 
@@ -49,6 +49,17 @@ def register_segments(source, target, max_distance, device):
                 information=information)
 
 
+def identity_edge(source, target, max_distance, device):
+    """Edge that keeps the existing relative pose (consistent COLMAP neighbours); fitness, RMSE and information at it."""
+    import open3d as o3d
+    reg = o3d.t.pipelines.registration
+    dev = o3d.core.Device(device); identity = o3d.core.Tensor(np.eye(4), o3d.core.float64)
+    result = reg.evaluate_registration(source.to(dev), target.to(dev), max_distance / 2, identity)
+    information = reg.get_information_matrix(source.to(dev), target.to(dev), max_distance / 2, identity).cpu().numpy()
+    return dict(transform=np.eye(4), fitness=float(result.fitness), inlier_rmse=float(result.inlier_rmse),
+                information=information)
+
+
 def select_loop_edges(loop_results, odometry_results):
     """Keep loops at least as trustworthy as the job's own consecutive-segment registrations."""
     if not odometry_results:
@@ -63,18 +74,29 @@ def optimise_segments(n, edges, max_distance):
     """Pose graph over segments; returns corrections C_k (world point p of segment k becomes C_k p), C_0 = I.
 
     Edge (source, target, transform) means transform maps source points onto target: inv(C_t) C_s ~ transform.
+    Only segments connected to segment 0 are optimised; the others keep the identity (their placement).
     """
     import open3d as o3d
     reg = o3d.pipelines.registration
+    reached, grew = {0}, True
+    while grew:
+        grew = False
+        for edge in edges:
+            ends = {int(edge['source']), int(edge['target'])}
+            if ends & reached and not ends <= reached:
+                reached |= ends; grew = True
+    order = sorted(reached); node = {k: i for i, k in enumerate(order)}
     graph = reg.PoseGraph()
-    for _ in range(n):
+    for _ in order:
         graph.nodes.append(reg.PoseGraphNode(np.eye(4)))
     for edge in edges:
-        graph.edges.append(reg.PoseGraphEdge(int(edge['source']), int(edge['target']), np.asarray(edge['transform'], float),
-                                             np.asarray(edge['information'], float), uncertain=bool(edge['loop'])))
+        if int(edge['source']) in node:
+            graph.edges.append(reg.PoseGraphEdge(node[int(edge['source'])], node[int(edge['target'])],
+                                                 np.asarray(edge['transform'], float),
+                                                 np.asarray(edge['information'], float), uncertain=bool(edge['loop'])))
     reg.global_optimization(graph, reg.GlobalOptimizationLevenbergMarquardt(), reg.GlobalOptimizationConvergenceCriteria(),
                             reg.GlobalOptimizationOption(max_correspondence_distance=max_distance,
                                                          edge_prune_threshold=.25, reference_node=0))
-    corrections = [np.asarray(node.pose, float) for node in graph.nodes]
-    base = np.linalg.inv(corrections[0])  # keep segment 0 exactly fixed
-    return [base @ c for c in corrections]
+    poses = [np.asarray(item.pose, float) for item in graph.nodes]
+    base = np.linalg.inv(poses[0])  # keep segment 0 exactly fixed
+    return [base @ poses[node[k]] if k in node else np.eye(4) for k in range(n)]

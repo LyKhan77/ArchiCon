@@ -30,5 +30,16 @@ class LingbotCentresTests(unittest.TestCase):
         np.testing.assert_allclose(centres['source_000020'], [4, 5, 6])
 
 
+class PlanEdgesTests(unittest.TestCase):
+    def test_odometry_within_component_junctions_across_and_loops_from_revisits(self):
+        # Frames in time order: main segs 0,1 then interleaved a/b (segs 2,3), then main seg 4 again.
+        segments = np.array([0, 0, 1, 1, 2, 3, 2, 3, 4, 4])
+        labels = np.array(['main'] * 4 + ['a', 'b', 'a', 'b'] + ['main'] * 2)
+        odometry, junctions, loops = load_script().plan_edges(segments, labels, [(0, 9), (2, 3)])
+        self.assertEqual(odometry, [(0, 1), (1, 4)])
+        self.assertEqual(junctions, [(1, 2), (2, 3), (3, 4)])
+        self.assertEqual(loops, [(0, 4)])
+
+
 if __name__ == '__main__':
     unittest.main()

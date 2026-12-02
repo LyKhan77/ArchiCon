@@ -63,6 +63,24 @@ class DenseRefineTests(unittest.TestCase):
         after = abs((np.linalg.inv(corrections[0]) @ corrections[3] @ np.linalg.inv(loop))[0, 3])
         self.assertLess(after, .05)
 
+    def test_identity_edge_measures_overlap_without_moving(self):
+        from room_reconstruction.dense_refine import identity_edge
+        same = identity_edge(self.cloud(corner_scene()), self.cloud(corner_scene()), max_distance=.15, device=self.device)
+        moved = identity_edge(self.cloud(corner_scene(small_transform(0, (.03, 0, 0)))), self.cloud(corner_scene()),
+                              max_distance=.15, device=self.device)
+        np.testing.assert_allclose(moved['transform'], np.eye(4))
+        self.assertGreater(same['fitness'], .9)
+        self.assertGreater(moved['inlier_rmse'], same['inlier_rmse'])
+        self.assertEqual(np.asarray(moved['information']).shape, (6, 6))
+
+    def test_unconnected_segment_keeps_identity(self):
+        from room_reconstruction.dense_refine import optimise_segments
+        info = np.eye(6) * 1000; shift = np.eye(4); shift[0, 3] = .1
+        corrections = optimise_segments(3, [dict(source=1, target=0, transform=shift, information=info, loop=False)],
+                                        max_distance=.2)
+        np.testing.assert_allclose(corrections[2], np.eye(4), atol=1e-9)
+        np.testing.assert_allclose(corrections[1], shift, atol=1e-6)
+
 
 if __name__ == '__main__':
     unittest.main()

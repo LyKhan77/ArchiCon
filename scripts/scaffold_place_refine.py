@@ -70,41 +70,60 @@ def place(components, lingbot):
     return placed, frames
 
 
+def plan_edges(segments, labels, pairs):
+    """Segment pairs to connect: odometry (successive segments of one component), junctions (frames adjacent in time
+    from different components) and loops (revisit pairs not already linked)."""
+    segments, labels = np.asarray(segments), np.asarray(labels)
+    order = {}
+    for s, label in zip(segments, labels):
+        order.setdefault(str(label), [])
+        if int(s) not in order[str(label)]:
+            order[str(label)].append(int(s))
+    odometry = sorted(pair for ids in order.values() for pair in zip(ids, ids[1:]))
+    junctions = sorted({tuple(sorted((int(segments[k]), int(segments[k + 1])))) for k in range(len(segments) - 1)
+                        if labels[k] != labels[k + 1]})
+    loops = sorted({tuple(sorted((int(segments[i]), int(segments[j])))) for i, j in pairs}
+                   - set(odometry) - set(junctions) - {(s, s) for s in map(int, segments)})
+    return odometry, junctions, loops
+
+
 def refine(frames, pairs, segments, root, device):
-    """Register odometry and loop edges between segments, optimise, return per-frame w2c and the edge report."""
-    from room_reconstruction.dense_refine import frames_cloud, optimise_segments, register_segments, select_loop_edges
+    """Keep COLMAP odometry inside a component, register junctions and loops with ICP, optimise; per-frame w2c."""
+    from room_reconstruction.dense_refine import (frames_cloud, identity_edge, optimise_segments, register_segments,
+                                                  select_loop_edges)
     depth, K, w2c, labels = frames['depth'], frames['K'], frames['w2c'], frames['labels']
     valid = np.where(np.isfinite(depth) & (depth > 0), depth, np.nan)
     median_depth = np.nanmedian(valid.reshape(len(depth), -1), axis=1)
     errors = [r for r in [revisit_summary(depth, K, w2c, [p])['median_abs_rel'] for p in pairs] if r is not None]
     max_distance = 3 * float(np.median(errors)) * float(np.nanmedian(median_depth))
     voxel = max_distance / 4
-    ids = sorted(set(segments))
+    ids = sorted(set(int(s) for s in segments))
     # Node 0 is the root component's first segment, so the root world (and its scale) stays fixed.
     first_root = min(s for s in ids if labels[np.flatnonzero(segments == s)[0]] == root)
     order = [first_root] + [s for s in ids if s != first_root]
     node = {s: k for k, s in enumerate(order)}
     clouds = {s: frames_cloud(depth[segments == s], K[segments == s], w2c[segments == s], voxel, device) for s in ids}
-    odometry, loops = [], []
-    for s in ids[:-1]:
-        a, b = np.flatnonzero(segments == s), np.flatnonzero(segments == s + 1)
-        if len(b) and labels[a[-1]] == labels[b[0]]:
-            result = register_segments(clouds[s + 1], clouds[s], max_distance, device)
-            odometry.append(dict(result, source=node[s + 1], target=node[s], loop=False))
-    linked = sorted({tuple(sorted((int(segments[i]), int(segments[j])))) for i, j in pairs} - {(s, s + 1) for s in ids})
-    for s, t in linked:
-        if s == t:
-            continue
-        result = register_segments(clouds[t], clouds[s], max_distance, device)
-        loops.append(dict(result, source=node[t], target=node[s], loop=True))
-    kept = select_loop_edges(loops, odometry)
-    corrections = optimise_segments(len(order), odometry + kept, max_distance)
+    planned_odometry, junction_pairs, loop_pairs = plan_edges(segments, labels, pairs)
+    odometry = [dict(identity_edge(clouds[b], clouds[a], max_distance, device), source=node[b], target=node[a], loop=False)
+                for a, b in planned_odometry]
+    def registered(pairs_):
+        return [dict(register_segments(clouds[b], clouds[a], max_distance, device), source=node[b], target=node[a], loop=True)
+                for a, b in pairs_]
+    junctions, loops = registered(junction_pairs), registered(loop_pairs)
+    kept_junctions, kept_loops = select_loop_edges(junctions, odometry), select_loop_edges(loops, odometry)
+    corrections = optimise_segments(len(order), odometry + kept_junctions + kept_loops, max_distance)
     refined = np.stack([np.asarray(E, float) @ np.linalg.inv(corrections[node[int(s)]]) for E, s in zip(w2c, segments)])
     shift = [float(np.linalg.norm(c[:3, 3])) for c in corrections]
+    moved = [k for k, c in enumerate(corrections) if not np.allclose(c, np.eye(4))]
+    def stats(rows):
+        return [dict(t=round(float(np.linalg.norm(r['transform'][:3, 3])), 3), fitness=round(r['fitness'], 3),
+                     rmse=round(r['inlier_rmse'], 4)) for r in rows]
     return refined, dict(max_distance=max_distance, voxel=voxel, segments=len(ids), odometry=len(odometry),
-                         loop_candidates=len(loops), loops_kept=len(kept),
+                         junction_candidates=len(junctions), junctions_kept=len(kept_junctions),
+                         loop_candidates=len(loops), loops_kept=len(kept_loops),
                          odometry_fitness_median=float(np.median([r['fitness'] for r in odometry])) if odometry else None,
-                         loop_fitness=[round(r['fitness'], 3) for r in loops],
+                         odometry_rmse_median=float(np.median([r['inlier_rmse'] for r in odometry])) if odometry else None,
+                         junction_edges=stats(junctions), loop_edges=stats(loops), segments_moved=len(moved),
                          correction_shift_max=max(shift), correction_shift_median=float(np.median(shift)))
 
 
@@ -142,7 +161,7 @@ def main(argv=None):
     before = measure(depth, K, w2c, pairs, labels)
     segments = split_segments(np.stack([centre(E) for E in w2c]), labels, median_depth)
     refined, edges = w2c, dict(skipped='no revisit pairs')
-    if pairs:
+    if pairs:  # revisits set the ICP distance
         with FileLock(ROOT / 'outputs/.locks' / f'{uuid}.lock'):
             import open3d as o3d
             device = 'CUDA:0' if o3d.core.cuda.is_available() else 'CPU:0'

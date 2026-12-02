@@ -71,14 +71,16 @@ def transform_frame(w2c, S):
 
 
 def split_segments(centres, labels, median_depth):
-    """Visit segments: break on a component change or after 2 x the median viewing depth of path length."""
+    """Visit segments: one per component per path window of 2 x the median viewing depth.
+
+    Components that take alternate frames over the same stretch get one segment each, not one per frame.
+    Segment ids follow the first frame of each segment.
+    """
     centres = np.asarray(centres, float); labels = np.asarray(labels)
     length = 2 * float(np.nanmedian(median_depth))
-    segments = np.zeros(len(centres), int); start = 0.0; path = 0.0
-    for k in range(1, len(centres)):
-        path += float(np.linalg.norm(centres[k] - centres[k - 1]))
-        if labels[k] != labels[k - 1] or path - start >= length:
-            segments[k] = segments[k - 1] + 1; start = path
-        else:
-            segments[k] = segments[k - 1]
-    return segments
+    path = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(centres, axis=0), axis=1))]
+    keys = list(zip((path // length).astype(int), labels))
+    ids = {}
+    for key in keys:
+        ids.setdefault(key, len(ids))
+    return np.array([ids[key] for key in keys], int)
