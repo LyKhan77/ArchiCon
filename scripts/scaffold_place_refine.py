@@ -100,6 +100,22 @@ def raises_agreement(frames, segments, a, b, transform, pairs):
     return before is not None and after is not None and after > before
 
 
+def best_corrections(frames, segments, node, pairs, options):
+    """Apply each (name, corrections) option to the cameras; keep the one whose `pairs` agree best (first on ties)."""
+    w2c = np.asarray(frames['w2c'], float); best = None
+    for name, corrections in options:
+        refined = []
+        for E, s in zip(w2c, segments):
+            full = np.eye(4); full[:w2c.shape[1]] = E
+            refined.append((full @ np.linalg.inv(corrections[node[int(s)]]))[:w2c.shape[1]])
+        refined = np.stack(refined)
+        score = revisit_summary(frames['depth'], frames['K'], refined, pairs)['within_5pct']
+        score = -1.0 if score is None else score
+        if best is None or score > best[0]:
+            best = (score, refined, name)
+    return best[1], best[2]
+
+
 def junction_pairs(labels):
     """Frames adjacent in time that belong to different components."""
     return [(k, k + 1) for k in range(len(labels) - 1) if labels[k] != labels[k + 1]]
@@ -141,14 +157,18 @@ def refine(frames, pairs, segments, root, device):
     # An ICP edge is kept when it overlaps as well as the job's odometry and raises the agreement of its own pairs.
     kept_junctions = [r for r in select_loop_edges(junctions, odometry) if r['raises']]
     kept_loops = [r for r in select_loop_edges(loops, odometry) if r['raises']]
-    corrections = optimise_segments(len(order), odometry + kept_junctions + kept_loops, max_distance)
-    refined = np.stack([np.asarray(E, float) @ np.linalg.inv(corrections[node[int(s)]]) for E, s in zip(w2c, segments)])
+    # Loops are used only when the optimised graph as a whole raises revisit agreement over the graph without them.
+    options = [('without_loops', optimise_segments(len(order), odometry + kept_junctions, max_distance))]
+    if kept_loops:
+        options.append(('with_loops', optimise_segments(len(order), odometry + kept_junctions + kept_loops, max_distance)))
+    refined, chosen = best_corrections(frames, segments, node, pairs, options)
+    corrections = dict(options)[chosen]
     shift = [float(np.linalg.norm(c[:3, 3])) for c in corrections]
     moved = [k for k, c in enumerate(corrections) if not np.allclose(c, np.eye(4))]
     def stats(rows):
         return [dict(source=order[r['source']], target=order[r['target']], fitness=round(r['fitness'], 3),
                      rmse=round(r['inlier_rmse'], 4), raises=r['raises']) for r in rows]
-    return refined, dict(max_distance=max_distance, junction_distance=junction_distance, voxel=voxel, segments=len(ids), odometry=len(odometry),
+    return refined, dict(graph=chosen, max_distance=max_distance, junction_distance=junction_distance, voxel=voxel, segments=len(ids), odometry=len(odometry),
                          junction_candidates=len(junctions), junctions_kept=len(kept_junctions),
                          loop_candidates=len(loops), loops_kept=len(kept_loops),
                          odometry_fitness_median=float(np.median([r['fitness'] for r in odometry])) if odometry else None,

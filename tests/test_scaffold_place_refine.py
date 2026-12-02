@@ -52,6 +52,17 @@ class EdgeAgreementTests(unittest.TestCase):
         self.assertTrue(gain(frames, segments, 0, 1, fix, [(0, 1)]))
         self.assertFalse(gain(frames, segments, 0, 1, np.eye(4), [(0, 1)]))
 
+    def test_best_corrections_picks_the_option_with_higher_agreement(self):
+        K = np.array([[50., 0, 32], [0, 50., 24], [0, 0, 1]])
+        w2c = np.stack([np.eye(4), np.eye(4)])[:, :3]; w2c[1, 2, 3] = .2
+        frames = dict(depth=np.full((2, 48, 64), 2.0), K=np.stack([K, K]), w2c=w2c)
+        fix = np.eye(4); fix[2, 3] = .2
+        script = load_script()
+        refined, chosen = script.best_corrections(frames, np.array([0, 1]), {0: 0, 1: 1}, [(0, 1)],
+                                                  [('without', [np.eye(4), np.eye(4)]), ('with', [np.eye(4), fix])])
+        self.assertEqual(chosen, 'with')
+        np.testing.assert_allclose(np.linalg.inv(np.r_[refined[1], [[0, 0, 0, 1]]])[:3, 3], 0, atol=1e-9)
+
 
 if __name__ == '__main__':
     unittest.main()
