@@ -158,7 +158,7 @@ def sample_pixels(mask):
 
 
 def ownership(frames, within, tolerance, reach):
-    """Rank-order ownership over stride-4 samples; returns per-row sample decisions, the kept samples and a report."""
+    """Rank-order ownership over stride-4 samples: (samples dict, kept flags, report)."""
     from scipy.spatial import cKDTree
     from room_reconstruction.ownership import keep_in_rank_order
     points, segments, depths, confs, rows, pixels = [], [], [], [], [], []
@@ -173,12 +173,11 @@ def ownership(frames, within, tolerance, reach):
     median_depth, median_conf = float(np.median(depths)), float(np.median(confs))
     quality = point_quality(depths, confs, within[rows], median_conf, median_depth)
     kept, rank = keep_in_rank_order(points, segments, quality, reach, tolerance)
-    decisions = {k: (pixels[k], kept[rows == k]) for k in range(len(frames))}
     replacement, _ = cKDTree(points[kept]).query(points[~kept]) if (~kept).any() else (np.zeros(0), None)
     report = dict(tolerance=tolerance, reach=reach, samples=len(points), kept_fraction=round(float(kept.mean()), 4),
                   rank=rank, kept_per_segment={str(s): round(float(kept[segments == s].mean()), 4) for s in rank},
                   dropped_without_replacement_within_reach=int((replacement > reach).sum()), median_depth=median_depth)
-    return decisions, points[kept], report
+    return dict(points=points, rows=rows, pixels=pixels), kept, report
 
 
 def hole_metrics(owned, control, voxel, sdf_trunc, up, sample=300000):
@@ -227,7 +226,8 @@ def main(argv=None):
     # A second layer within the TSDF truncation is averaged into one surface (as in control), so only layers further
     # off than sdf_trunc, up to the Phase 2 reach, are dropped; a gap-1 tolerance (~7 mm) against ~6 cm DA3 revisit
     # disagreement turned overlaps into scattered 4x4 fragments (phase3-004).
-    decisions, kept_samples, owned_report = ownership(frames, within, tsdf['sdf_trunc'], max_distance)
+    samples, kept, owned_report = ownership(frames, within, tsdf['sdf_trunc'], max_distance)
+    kept_samples = samples['points'][kept]
     owned_report['gap1_tolerance'] = gap1_error * owned_report['median_depth']
     from room_reconstruction.ownership import masked_by
     plan = plan_bridges(args.job, phase2, ROOT / args.predictions, ROOT / args.manifest)
@@ -260,6 +260,32 @@ def main(argv=None):
             if accepted:
                 bridge['w2c'] = bridge['w2c'] @ np.linalg.inv(result['transform'])
             bridges[fid] = (accepted, bridge)
+        # Global free space (Phase 3d): drop samples that more other views see through than see (walkway floaters).
+        from room_reconstruction.freespace import seen_through, visibility_votes
+        voters = []
+        for k in range(len(frames)):
+            frame = frames.load(k)
+            voters.append(dict(K=frame['K'], w2c=frame['w2c'],
+                               depth=np.where(frame['coverage'], frame['depth'], np.nan).astype(np.float32)))
+        accepted_bridges = [fid for fid, (ok, _) in bridges.items() if ok]
+        bridge_samples = {}
+        for fid in accepted_bridges:
+            bridge = bridges[fid][1]
+            keep = np.isfinite(bridge['depth']) & (bridge['depth'] > 0) & (bridge['depth'] < tsdf['depth_trunc'])
+            v, u = sample_pixels(keep); probe = np.zeros_like(keep); probe[v, u] = True
+            bridge_samples[fid] = (keep, (v, u), world_points(bridge['depth'], bridge['K'], bridge['w2c'], probe))
+            voters.append(dict(K=bridge['K'], w2c=bridge['w2c'], depth=np.where(keep, bridge['depth'], np.nan)))
+        free, support = visibility_votes(samples['points'], samples['rows'], voters, tsdf['sdf_trunc'])
+        through = seen_through(free, support)
+        decisions = {k: (samples['pixels'][k], (kept & ~through)[samples['rows'] == k]) for k in range(len(frames))}
+        bridge_through = {}
+        for n, fid in enumerate(accepted_bridges):
+            points = bridge_samples[fid][2]
+            f, sup = visibility_votes(points, np.full(len(points), len(frames) + n), voters, tsdf['sdf_trunc'])
+            bridge_through[fid] = seen_through(f, sup)
+        owned_report['freespace'] = dict(margin=tsdf['sdf_trunc'], dropped_fraction=round(float(through.mean()), 4),
+                                         dropped_after_ownership=round(float((through & kept).sum() / max(kept.sum(), 1)), 4),
+                                         bridge_dropped={fid: round(float(t.mean()), 4) for fid, t in bridge_through.items()})
         masked = {}
         def owned_frames():
             for k in range(len(frames)):
@@ -273,11 +299,10 @@ def main(argv=None):
             for fid, (accepted, bridge) in bridges.items():
                 if not accepted:
                     continue
-                keep = np.isfinite(bridge['depth']) & (bridge['depth'] > 0) & (bridge['depth'] < tsdf['depth_trunc'])
-                v, u = sample_pixels(keep); probe = np.zeros_like(keep); probe[v, u] = True
-                points = world_points(bridge['depth'], bridge['K'], bridge['w2c'], probe)
+                keep, (v, u), points = bridge_samples[fid]
                 # Bridges come last in rank and only fill areas no kept surface covers (Decision 10).
-                clear = ~masked_by(points, kept_samples, max_distance, owned_report['tolerance'], agree_allowed=False)
+                clear = ~masked_by(points, kept_samples, max_distance, owned_report['tolerance'], agree_allowed=False) \
+                    & ~bridge_through[fid]
                 mask = keep.copy(); mask[keep] = block_mask(keep.shape, (v, u), clear)[keep]
                 next(row for row in bridge_rows if row['frame_id'] == fid)['integrated_pixels'] = int(mask.sum())
                 yield bridge, mask
@@ -292,12 +317,19 @@ def main(argv=None):
         with np.load(frames.files[(frames.components[k], frames.ids[k])]) as z:
             shape, K = z['depth'].shape, z['K']
         cameras.append(dict(K=K, c2w=np.linalg.inv(full(frames.w2c[k])), size=(shape[1], shape[0])))
+    from room_reconstruction.surface_stacking import floater_fraction
+    viewers = [dict(camera, depth=voter['depth']) for camera, voter in zip(cameras, voters)]
     mesh_report = {}
     for name, mesh in meshes.items():
         vertices, triangles = np.asarray(mesh.vertices), np.asarray(mesh.triangles)
+        floaters = np.array([f if f is not None else np.nan for f in
+                             floater_fraction(vertices, triangles, viewers, tsdf['sdf_trunc'])])
         mesh_report[name] = dict(vertices=len(vertices), triangles=len(triangles),
                                  mean_rgb=np.asarray(mesh.vertex_colors).mean(0).round(4).tolist(),
-                                 stacking=stacking_fraction(vertices, triangles, cameras, max_distance))
+                                 stacking=stacking_fraction(vertices, triangles, cameras, max_distance),
+                                 floaters=dict(median=round(float(np.nanmedian(floaters)), 4),
+                                               p90=round(float(np.nanpercentile(floaters, 90)), 4),
+                                               per_camera=[round(float(f), 3) for f in floaters]))
     up = -np.mean([camera['c2w'][:3, 1] for camera in cameras], 0); up /= np.linalg.norm(up)
     mesh_report['owned']['holes'] = hole_metrics(meshes['owned'], meshes['control'], tsdf['voxel_length'],
                                                  tsdf['sdf_trunc'], up)

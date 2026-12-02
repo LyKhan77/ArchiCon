@@ -201,3 +201,5 @@ tests/test_scaffold_fuse.py
 scripts/scaffold_tour.py
 scripts/scaffold_compare.py
 tests/test_scaffold_tour.py
+src/room_reconstruction/freespace.py
+tests/test_freespace.py

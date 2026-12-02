@@ -42,5 +42,17 @@ class StackingTests(unittest.TestCase):
         self.assertEqual(self.fraction(quad(2), quad(2.05, facing_camera=False))['fraction'], 0)
 
 
+@unittest.skipUnless(HAS_OPEN3D, 'Open3D is only installed in the server geometry runtime')
+class FloaterTests(unittest.TestCase):
+    def test_floater_fraction_counts_rays_blocked_before_the_seen_surface(self):
+        from room_reconstruction.surface_stacking import floater_fraction
+        camera = dict(CAMERA[0], depth=np.full((48, 64), 3.0))
+        wall = merge(quad(3))
+        self.assertEqual(floater_fraction(*wall, [camera], margin=.1, stride=4)[0], 0)
+        blocker = merge(quad(3), quad(1, half=.4))   # covers the central 40 x 40 pixels at z = 1
+        fraction = floater_fraction(*blocker, [camera], margin=.1, stride=4)[0]
+        self.assertAlmostEqual(fraction, 40 * 40 / (64 * 48), delta=.05)
+
+
 if __name__ == '__main__':
     unittest.main()

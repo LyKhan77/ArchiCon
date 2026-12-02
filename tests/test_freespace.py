@@ -1,0 +1,53 @@
+import unittest
+
+import numpy as np
+
+from room_reconstruction.freespace import seen_through, visibility_votes
+
+K = np.array([[50., 0, 32], [0, 50., 24], [0, 0, 1]])
+SIZE = (48, 64)
+MARGIN = .1
+
+
+def camera_at(x, depth):
+    """Camera looking down +z from (x, 0, 0); its depth map sees a wall at z = depth everywhere."""
+    w2c = np.eye(4); w2c[0, 3] = -x
+    return dict(K=K, w2c=w2c, depth=np.full(SIZE, float(depth)))
+
+
+class FreeSpaceTests(unittest.TestCase):
+    def setUp(self):
+        self.cameras = [camera_at(x, 3.0) for x in (-.2, 0, .2)]
+
+    def votes(self, points, frames):
+        return visibility_votes(np.asarray(points, float), np.asarray(frames), self.cameras, MARGIN)
+
+    def test_floater_in_front_of_a_seen_wall_is_dropped(self):
+        free, support = self.votes([[0, 0, 1.0]], [0])   # from camera 0, but cameras 1 and 2 see the wall behind it
+        self.assertEqual((free[0], support[0]), (2, 0))
+        self.assertTrue(seen_through(free, support)[0])
+
+    def test_wall_point_is_supported(self):
+        free, support = self.votes([[0, 0, 3.0]], [0])
+        self.assertEqual((free[0], support[0]), (0, 2))
+        self.assertFalse(seen_through(free, support)[0])
+
+    def test_point_behind_the_wall_gets_no_vote(self):
+        free, support = self.votes([[0, 0, 4.0]], [0])   # occluded for every other camera
+        self.assertEqual((free[0], support[0]), (0, 0))
+        self.assertFalse(seen_through(free, support)[0])
+
+    def test_point_outside_every_other_view_is_kept(self):
+        free, support = self.votes([[50, 0, 1.0]], [0])
+        self.assertEqual((free[0], support[0]), (0, 0))
+        self.assertFalse(seen_through(free, support)[0])
+
+    def test_object_seen_by_most_views_survives_one_view_through_it(self):
+        cameras = [camera_at(x, 1.0) for x in (-.2, 0, .2)] + [camera_at(.4, 3.0)]
+        free, support = visibility_votes(np.array([[0, 0, 1.0]]), np.array([0]), cameras, MARGIN)
+        self.assertEqual((free[0], support[0]), (1, 2))
+        self.assertFalse(seen_through(free, support)[0])
+
+
+if __name__ == '__main__':
+    unittest.main()
