@@ -101,15 +101,15 @@ def global_placement(components, lingbot, candidates, device):
     pairs = find_revisits(K, w2c, median_depth)
     errors = [r for r in [revisit_summary(depth, K, w2c, [p])['median_abs_rel'] for p in pairs] if r is not None]
     max_distance = 3 * float(np.median(errors)) * float(np.nanmedian(median_depth))
-    centres = np.stack([centre(E) for E in w2c])
     matrices, report = {}, {}
     for cid in candidates:
         placed, frames = place(components, lingbot, [cid])
         mine = frames['labels'] == cid
-        own = np.stack([centre(E) for E in frames['w2c'][mine]])
-        # Accepted frames whose cameras stand within the candidate's own path span (+ 2 median depths) of it.
-        reach = float(np.linalg.norm(np.ptp(own, axis=0))) + 2 * float(np.nanmedian(median_depth))
-        near = np.min(np.linalg.norm(centres[:, None] - own[None], axis=2), axis=1) <= reach
+        # Accepted frames recorded just before and after the candidate (a window of its own duration): the place it
+        # physically joins. A building-wide target lets RANSAC lock onto a look-alike room (repetitive interiors).
+        start, end = float(frames['times'][mine].min()), float(frames['times'][mine].max())
+        window = max(end - start, float(np.median(np.diff(np.sort(base['times'])))))
+        near = (base['times'] >= start - window) & (base['times'] <= end + window)
         if near.sum() < 3:
             report[cid] = dict(skipped='no accepted frames around'); continue
         result = global_register(frames_cloud(frames['depth'][mine], frames['K'][mine], frames['w2c'][mine], max_distance / 2, device),
