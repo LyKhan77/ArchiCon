@@ -186,3 +186,5 @@ scripts/scaffold_scale_experiment.py
 tests/test_scaffold_scale_experiment.py
 src/room_reconstruction/scaffold.py
 tests/test_scaffold.py
+src/room_reconstruction/dense_refine.py
+tests/test_dense_refine.py

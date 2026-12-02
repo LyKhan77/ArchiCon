@@ -1,0 +1,68 @@
+import importlib.util
+import unittest
+
+import numpy as np
+
+HAS_OPEN3D = importlib.util.find_spec('open3d') is not None
+
+
+def corner_scene(offset=np.eye(4)):
+    """Points on three orthogonal planes (floor and two walls): ICP is fully constrained."""
+    g = np.linspace(0, 2, 40); a, b = np.meshgrid(g, g)
+    pts = np.r_[np.c_[a.ravel(), np.zeros(a.size), b.ravel()], np.c_[np.zeros(a.size), a.ravel(), b.ravel()],
+                np.c_[a.ravel(), b.ravel(), np.zeros(a.size)]]
+    return pts @ offset[:3, :3].T + offset[:3, 3]
+
+
+def small_transform(deg, shift):
+    a = np.radians(deg); T = np.eye(4)
+    T[:3, :3] = [[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]]
+    T[:3, 3] = shift
+    return T
+
+
+class SelectLoopEdgeTests(unittest.TestCase):
+    def test_weak_loop_edge_is_dropped(self):
+        from room_reconstruction.dense_refine import select_loop_edges
+        odometry = [dict(fitness=.9, inlier_rmse=.01)] * 5
+        loops = [dict(fitness=.85, inlier_rmse=.012), dict(fitness=.2, inlier_rmse=.011),
+                 dict(fitness=.9, inlier_rmse=.05)]
+        self.assertEqual(select_loop_edges(loops, odometry), loops[:1])
+
+
+@unittest.skipUnless(HAS_OPEN3D, 'Open3D is only installed in the server geometry runtime')
+class DenseRefineTests(unittest.TestCase):
+    def setUp(self):
+        import open3d as o3d
+        self.o3d = o3d
+        self.device = 'CUDA:0' if o3d.core.cuda.is_available() else 'CPU:0'
+
+    def cloud(self, points):
+        o3d = self.o3d
+        pcd = o3d.t.geometry.PointCloud(o3d.core.Device(self.device))
+        pcd.point.positions = o3d.core.Tensor(np.asarray(points, np.float32), device=o3d.core.Device(self.device))
+        pcd.estimate_normals(max_nn=30, radius=.2)
+        return pcd
+
+    def test_register_segments_recovers_known_offset(self):
+        from room_reconstruction.dense_refine import register_segments
+        T = small_transform(2.0, (.03, -.02, .01))
+        result = register_segments(self.cloud(corner_scene(T)), self.cloud(corner_scene()), max_distance=.15,
+                                   device=self.device)
+        np.testing.assert_allclose(result['transform'] @ T, np.eye(4), atol=5e-3)
+        self.assertGreater(result['fitness'], .9)
+
+    def test_optimise_segments_closes_loop(self):
+        from room_reconstruction.dense_refine import optimise_segments
+        # Four segments in a chain; the loop 3 -> 0 says segment 3 sits 0.1 off in X.
+        info = np.eye(6) * 1000; loop = np.eye(4); loop[0, 3] = -.1
+        edges = [dict(source=k + 1, target=k, transform=np.eye(4), information=info, loop=False) for k in range(3)]
+        edges.append(dict(source=3, target=0, transform=loop, information=info, loop=True))
+        corrections = optimise_segments(4, edges, max_distance=.2)
+        np.testing.assert_allclose(corrections[0], np.eye(4), atol=1e-9)
+        after = abs((np.linalg.inv(corrections[0]) @ corrections[3] @ np.linalg.inv(loop))[0, 3])
+        self.assertLess(after, .05)
+
+
+if __name__ == '__main__':
+    unittest.main()
