@@ -101,6 +101,42 @@
 - The plain one-world TSDF (control, 1.44%) is already 10× below the baseline2 concatenated architecture (15.3%). It is somewhat above baseline2 `main` alone (1.14%) and v005 (0.75%, measured at a smaller limit).
 - The stacking metric counts only clean doubled layers. Noise the user perceives inside the TSDF truncation (wavy, averaged surfaces) is not measured. The visual review decides.
 
+### Phase 3d: walkway floaters, global free-space votes
+
+**Finding (user's visual review of `phase3-005/tour-001`).** No holes, but noise blocks the walkway at tour frames 1–36, 72–84, 156–186, 195–220 and 238–245 (0–17, 35–39, 69–84, 87–97 and 101–104 s).
+
+**Measure.** Per camera, the fraction of observed pixels whose ray hits the mesh more than `sdf_trunc` before the camera's own depth (floaters). Hits land 0.24–0.46 m from the lens, where the camera itself sees 1.6–2.3 m.
+
+| Seconds | Source | phase3-005 | baseline2 own component mesh |
+|---|---|---|---|
+| 0–17 | `component_001` | 86% | 6% |
+| 35–38 | `component_002` | 100% | 4% |
+| 69–84 | `main` | 83% | 84% |
+| 87–97 | `main` | 85% | 85% |
+
+Part of the noise is already in baseline2 `main`; the rest comes from merging components, visits and unfiltered bridge depth. The S06 contradiction filter only compares 8 nearest-in-time frames of one component.
+
+**Fix (`4cf7de5`, `d4aca73`).**
+- Every stride-4 sample is projected into every other placed and bridge frame:
+  - a free vote when that frame sees a surface further than the sample by more than `sdf_trunc`;
+  - a support vote when it sees the sample within `sdf_trunc`.
+- Samples with more free than support votes are dropped (per 4×4 block), after ownership.
+
+**Floaters versus visible holes** (median per camera; visible hole = the ray hits nothing where the camera saw a surface).
+
+| Run | Free-space band | Floaters | Visible holes (median / p90) | Stacking | Triangles |
+|---|---|---|---|---|---|
+| `phase3-003` (holes in the user's review) | none | 30.6% | 7.7% / 24% | 0.45% | 5.67 M |
+| `phase3-005` (walkway noise in the user's review) | none | 51% | 0.0% / 0.4% | 1.54% | 12.31 M |
+| **`phase3-006`** | `sdf_trunc` | **2.8%** | **0.5% / 3.7%** | **0.37%** | 6.64 M |
+| `phase3-007` | 3 × revisit error × depth | 23.6% | 0.2% / 1.5% | 0.77% | 10.11 M |
+
+- **Walkway ranges in `phase3-006`:** 4.4%, 9%, 2.2% and 4.3% (were 86%, 100%, 83% and 85%).
+- **Rays that pass the camera's own surface but hit a farther one:** 11.8%. That is inconsistent near geometry (moving people or objects, reflections) removed, with the surface behind still there.
+- **Carving on the final mesh instead** (on `phase3-005`) gives the same trade-off.
+- **Colours and map:** mean RGB 0.573 / 0.551 / 0.513; top-down coverage 0.325, median grey 155.
+- **Tour:** `phase3-006/tour-001.html` is 87.0 MiB (divisor 757.7), with 1.59 M scaffold viewer triangles.
+
 ## LingBot scaffold Phase 2: placement and segment refinement — 2 December 2026
 
 **Question.** Can the LingBot V1 trajectory place every COLMAP component in one world, and can GPU ICP between visit segments plus a pose graph remove the pose offsets at revisits?
