@@ -20,8 +20,9 @@ def segment_rank(segments, quality):
     return [int(s) for _, s in sorted(zip((-m for m in medians), ids))]
 
 
-def local_planes(points, reference, k=NEIGHBOURS, reach=np.inf):
-    """Centroid, unit normal and neighbour count of the local plane of `reference` around each point."""
+def local_planes(points, reference, k=NEIGHBOURS, reach=np.inf, values=None):
+    """Centroid, unit normal, neighbour count (and the mean of `values` over the found neighbours) of the local plane
+    of `reference` around each point."""
     from scipy.spatial import cKDTree
     k = min(k, len(reference))
     distance, index = cKDTree(reference).query(points, k=k, distance_upper_bound=reach)
@@ -33,31 +34,44 @@ def local_planes(points, reference, k=NEIGHBOURS, reach=np.inf):
     centre = local.mean(1)
     centred = local - centre[:, None]
     normal = np.linalg.eigh(np.einsum('nki,nkj->nij', centred, centred))[1][:, :, 0]
-    return centre, normal, found.sum(1)
+    if values is None:
+        return centre, normal, found.sum(1)
+    return centre, normal, found.sum(1), np.asarray(values)[index].mean(1)
 
 
-def masked_by(points, kept, reach, tolerance, agree_allowed=True, normals=None):
+def masked_by(points, kept, reach, tolerance, agree_allowed=True, normals=None, views=None, kept_views=None):
     """True where `points` lie on a kept surface's area: within `reach` of it, same orientation, and off it by more
-    than `tolerance` (or at all, when `agree_allowed` is False, as for bridge frames that only fill unowned areas)."""
+    than `tolerance` (or at all, when `agree_allowed` is False, as for bridge frames that only fill unowned areas).
+
+    views / kept_views: unit vectors from each sample towards its camera. With them, a surface only counts as the same
+    when both were seen from the same side; the two faces of a wall, seen from opposite rooms, are not duplicates."""
     points, kept = np.asarray(points, float), np.asarray(kept, float)
     if len(kept) < 3 or not len(points):
         return np.zeros(len(points), bool)
     if normals is None:
         _, normals, _ = local_planes(points, points)
-    centre, normal, count = local_planes(points, kept, reach=reach)
+    if views is not None and kept_views is not None:
+        centre, normal, count, seen_from = local_planes(points, kept, reach=reach, values=kept_views)
+        same_side = np.sign(np.einsum('ni,ni->n', np.asarray(views, float), normal)) == np.sign(np.einsum('ni,ni->n', seen_from, normal))
+    else:
+        centre, normal, count = local_planes(points, kept, reach=reach)
+        same_side = True
     near = count >= 3
-    aligned = np.abs(np.einsum('ni,ni->n', normal, normals)) >= ALIGNED_COS
+    aligned = (np.abs(np.einsum('ni,ni->n', normal, normals)) >= ALIGNED_COS) & same_side
     off = np.abs(np.einsum('ni,ni->n', points - centre, normal)) > tolerance
     return near & aligned & (off if agree_allowed else True)
 
 
-def keep_in_rank_order(points, segments, quality, reach, tolerance):
+def keep_in_rank_order(points, segments, quality, reach, tolerance, views=None):
     """Kept flag per sample, deciding segments from best to worst against what better segments kept."""
     points, segments = np.asarray(points, float), np.asarray(segments)
+    views = None if views is None else np.asarray(views, float)
     rank = segment_rank(segments, quality)
     kept = np.zeros(len(points), bool)
     for s in rank:
         mine = np.flatnonzero(segments == s)
         _, normals, _ = local_planes(points[mine], points[mine])
-        kept[mine] = ~masked_by(points[mine], points[kept], reach, tolerance, normals=normals)
+        kept[mine] = ~masked_by(points[mine], points[kept], reach, tolerance, normals=normals,
+                                views=None if views is None else views[mine],
+                                kept_views=None if views is None else views[kept])
     return kept, rank

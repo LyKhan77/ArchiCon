@@ -56,5 +56,21 @@ class FuseHelperTests(unittest.TestCase):
         self.assertEqual(records[0]['source'], 'bridge')
 
 
+@unittest.skipUnless(importlib.util.find_spec('scipy'), 'SciPy is only installed in the server geometry runtime')
+class OwnAfterFreeSpaceTests(unittest.TestCase):
+    def test_a_seen_through_ghost_layer_neither_survives_nor_removes_the_real_floor(self):
+        g = np.arange(0, 1, .01); a, b = np.meshgrid(g, g)
+        floor = np.c_[a.ravel(), b.ravel(), np.zeros(a.size)]
+        ghost = floor + [.003, .003, .12]                     # a better-ranked floater 12 cm above the floor
+        samples = dict(points=np.r_[ghost, floor], segments=np.r_[np.zeros(len(ghost), int), np.ones(len(floor), int)],
+                       quality=np.r_[np.full(len(ghost), 2.), np.full(len(floor), 1.)],
+                       views=np.tile([0, 0, 1.], (2 * len(floor), 1)), median_depth=1.5)
+        eligible = np.r_[np.zeros(len(ghost), bool), np.ones(len(floor), bool)]   # free space removed the ghost
+        kept, report = load_script().own(samples, eligible, tolerance=.106, reach=.184)
+        self.assertFalse(kept[:len(ghost)].any())
+        self.assertTrue(kept[len(ghost):].all())
+        self.assertEqual(report['dropped_without_replacement_within_reach'], 0)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -55,6 +55,13 @@ class FreeSpaceTests(unittest.TestCase):
         free, _ = visibility_votes(np.array([[0, 0, 6.0]]), np.array([0]), cameras, MARGIN)
         self.assertEqual(free[0], 2)                            # an absolute margin alone calls it a floater
 
+    def test_projection_rounds_to_the_nearest_pixel_centre(self):
+        # u = 50 * 0.124 / 1 + 32 = 38.2 -> pixel 38; u = 50 * 0.132 + 32 = 38.6 -> pixel 39 (floor gave 38).
+        depth = np.full(SIZE, np.nan); depth[24, 39] = 1.0
+        camera = dict(K=K, w2c=np.eye(4), depth=depth)
+        _, support = visibility_votes(np.array([[.132, 0, 1.0], [.124, 0, 1.0]]), np.array([-1, -1]), [camera], MARGIN)
+        self.assertEqual(list(support), [1, 0])
+
 
 if __name__ == '__main__':
     unittest.main()

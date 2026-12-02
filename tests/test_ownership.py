@@ -18,11 +18,12 @@ def plane(axis, value, phase=0., spacing=.01, size=1.):
 
 
 def scene(*parts):
-    """parts: (points, quality) per segment id 0, 1, ..."""
-    points = np.concatenate([p for p, _ in parts])
-    segments = np.concatenate([np.full(len(p), k) for k, (p, _) in enumerate(parts)])
-    quality = np.concatenate([np.full(len(p), q) for p, q in parts])
-    return points, segments, quality
+    """parts: (points, quality) or (points, quality, view direction) per segment id 0, 1, ..."""
+    points = np.concatenate([p[0] for p in parts])
+    segments = np.concatenate([np.full(len(p[0]), k) for k, p in enumerate(parts)])
+    quality = np.concatenate([np.full(len(p[0]), p[1]) for p in parts])
+    views = np.concatenate([np.tile(p[2] if len(p) > 2 else [0, 0, -1.], (len(p[0]), 1)) for p in parts])
+    return points, segments, quality, views
 
 
 class RankTests(unittest.TestCase):
@@ -34,8 +35,8 @@ class RankTests(unittest.TestCase):
 @unittest.skipUnless(importlib.util.find_spec('scipy'), 'SciPy is only installed in the server geometry runtime')
 class RankOrderTests(unittest.TestCase):
     def keep(self, *parts):
-        points, segments, quality = scene(*parts)
-        kept, rank = keep_in_rank_order(points, segments, quality, REACH, TOLERANCE)
+        points, segments, quality, views = scene(*parts)
+        kept, rank = keep_in_rank_order(points, segments, quality, REACH, TOLERANCE, views)
         return [kept[segments == k] for k in range(len(parts))]
 
     def test_offset_layer_of_lower_segment_is_masked(self):
@@ -59,12 +60,17 @@ class RankOrderTests(unittest.TestCase):
     def test_masked_point_always_has_a_kept_replacement(self):
         rng = np.random.default_rng(4)
         parts = [(plane(2, .5 + .02 * k, phase=rng.uniform(0, .01)), float(3 - k)) for k in range(3)]
-        points, segments, quality = scene(*parts)
-        kept, _ = keep_in_rank_order(points, segments, quality, REACH, TOLERANCE)
+        points, segments, quality, views = scene(*parts)
+        kept, _ = keep_in_rank_order(points, segments, quality, REACH, TOLERANCE, views)
         from scipy.spatial import cKDTree
         distance, _ = cKDTree(points[kept]).query(points[~kept])
         self.assertTrue((distance <= REACH).all())
         self.assertTrue(kept[segments == 0].all())
+
+    def test_two_faces_of_a_wall_seen_from_opposite_rooms_are_both_kept(self):
+        # Face 1 seen from below (room 1), face 2 0.15 above it seen from above (room 2): not duplicates.
+        better, worse = self.keep((plane(2, .5), 2., [0, 0, -1.]), (plane(2, .65, phase=.003), 1., [0, 0, 1.]))
+        self.assertTrue(better.all()); self.assertTrue(worse.all())
 
     def test_bridge_only_fills_where_no_kept_surface_is(self):
         kept_points = plane(2, .5)

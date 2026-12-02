@@ -157,27 +157,44 @@ def sample_pixels(mask):
     return np.nonzero(grid & mask)
 
 
-def ownership(frames, within, tolerance, reach):
-    """Rank-order ownership over stride-4 samples: (samples dict, kept flags, report)."""
-    from scipy.spatial import cKDTree
-    from room_reconstruction.ownership import keep_in_rank_order
-    points, segments, depths, confs, rows, pixels = [], [], [], [], [], []
+def collect_samples(frames, within):
+    """Stride-4 samples of every row inside its coverage mask: world points, rows, pixels, segments, point quality and
+    unit view vectors (towards the row's camera)."""
+    points, segments, depths, confs, rows, pixels, views = [], [], [], [], [], [], []
     for k in range(len(frames)):
         frame = frames.load(k)
         v, u = sample_pixels(frame['coverage'] & np.isfinite(frame['depth']) & (frame['depth'] > 0))
         mask = np.zeros_like(frame['coverage']); mask[v, u] = True
-        points.append(world_points(frame['depth'], frame['K'], frame['w2c'], mask)); pixels.append((v, u))
+        world = world_points(frame['depth'], frame['K'], frame['w2c'], mask)
+        towards = np.linalg.inv(full(frame['w2c']))[:3, 3] - world
+        points.append(world); pixels.append((v, u)); views.append(towards / np.linalg.norm(towards, axis=1, keepdims=True))
         depths.append(frame['depth'][mask]); confs.append(frame['conf'][mask])
         segments.append(np.full(mask.sum(), frames.segments[k])); rows.append(np.full(mask.sum(), k))
-    points, segments, depths, confs, rows = map(np.concatenate, (points, segments, depths, confs, rows))
+    points, segments, depths, confs, rows, views = map(np.concatenate, (points, segments, depths, confs, rows, views))
     median_depth, median_conf = float(np.median(depths)), float(np.median(confs))
-    quality = point_quality(depths, confs, within[rows], median_conf, median_depth)
-    kept, rank = keep_in_rank_order(points, segments, quality, reach, tolerance)
-    replacement, _ = cKDTree(points[kept]).query(points[~kept]) if (~kept).any() else (np.zeros(0), None)
-    report = dict(tolerance=tolerance, reach=reach, samples=len(points), kept_fraction=round(float(kept.mean()), 4),
-                  rank=rank, kept_per_segment={str(s): round(float(kept[segments == s].mean()), 4) for s in rank},
-                  dropped_without_replacement_within_reach=int((replacement > reach).sum()), median_depth=median_depth)
-    return dict(points=points, rows=rows, pixels=pixels), kept, report
+    return dict(points=points, rows=rows, pixels=pixels, segments=segments, views=views, median_depth=median_depth,
+                quality=point_quality(depths, confs, within[rows], median_conf, median_depth))
+
+
+def own(samples, eligible, tolerance, reach):
+    """Rank-order ownership among `eligible` samples (those free space did not remove): kept flags and a report.
+    Ineligible samples are neither kept nor allowed to mask anyone, so a removed floater takes nothing with it."""
+    from scipy.spatial import cKDTree
+    from room_reconstruction.ownership import keep_in_rank_order
+    index = np.flatnonzero(eligible)
+    kept = np.zeros(len(samples['points']), bool)
+    kept_eligible, rank = keep_in_rank_order(samples['points'][index], samples['segments'][index],
+                                             samples['quality'][index], reach, tolerance, samples['views'][index])
+    kept[index] = kept_eligible
+    dropped = index[~kept_eligible]
+    distance = cKDTree(samples['points'][kept]).query(samples['points'][dropped])[0] if len(dropped) else np.zeros(0)
+    segments = samples['segments']
+    report = dict(tolerance=tolerance, reach=reach, samples=len(kept), eligible_fraction=round(float(np.mean(eligible)), 4),
+                  kept_fraction=round(float(kept.mean()), 4), rank=rank,
+                  kept_per_segment={str(s): round(float(kept[segments == s].mean()), 4) for s in rank},
+                  dropped_without_replacement_within_reach=int((distance > reach).sum()),
+                  median_depth=samples['median_depth'])
+    return kept, report
 
 
 def hole_metrics(owned, control, voxel, sdf_trunc, up, sample=300000):
@@ -226,9 +243,8 @@ def main(argv=None):
     # A second layer within the TSDF truncation is averaged into one surface (as in control), so only layers further
     # off than sdf_trunc, up to the Phase 2 reach, are dropped; a gap-1 tolerance (~7 mm) against ~6 cm DA3 revisit
     # disagreement turned overlaps into scattered 4x4 fragments (phase3-004).
-    samples, kept, owned_report = ownership(frames, within, tsdf['sdf_trunc'], max_distance)
-    kept_samples = samples['points'][kept]
-    owned_report['gap1_tolerance'] = gap1_error * owned_report['median_depth']
+    # Free space runs first (inside the GPU section below), then ownership among the samples it kept (review fix).
+    samples = collect_samples(frames, within)
     from room_reconstruction.ownership import masked_by
     plan = plan_bridges(args.job, phase2, ROOT / args.predictions, ROOT / args.manifest)
     out = next_run_dir(ROOT / 'outputs/experiments/lingbot-scaffold' / args.job, 'phase3')
@@ -274,21 +290,25 @@ def main(argv=None):
             bridge = bridges[fid][1]
             keep = np.isfinite(bridge['depth']) & (bridge['depth'] > 0) & (bridge['depth'] < tsdf['depth_trunc'])
             v, u = sample_pixels(keep); probe = np.zeros_like(keep); probe[v, u] = True
-            bridge_samples[fid] = (keep, (v, u), world_points(bridge['depth'], bridge['K'], bridge['w2c'], probe))
+            world = world_points(bridge['depth'], bridge['K'], bridge['w2c'], probe)
+            towards = np.linalg.inv(full(bridge['w2c']))[:3, 3] - world
+            bridge_samples[fid] = (keep, (v, u), world, towards / np.linalg.norm(towards, axis=1, keepdims=True))
             voters.append(dict(K=bridge['K'], w2c=bridge['w2c'], depth=np.where(keep, bridge['depth'], np.nan)))
         # A fixed sdf_trunc band (phase3-006): floaters 2.8%, visible no-hit holes 0.5% per camera. A band growing with
         # depth (3 x revisit error, phase3-007) kept 24% floaters; the walkway layers sit within that band of other views.
         relative = 0.0
         free, support = visibility_votes(samples['points'], samples['rows'], voters, tsdf['sdf_trunc'], relative)
         through = seen_through(free, support)
-        decisions = {k: (samples['pixels'][k], (kept & ~through)[samples['rows'] == k]) for k in range(len(frames))}
+        kept, owned_report = own(samples, ~through, tsdf['sdf_trunc'], max_distance)
+        owned_report['gap1_tolerance'] = gap1_error * owned_report['median_depth']
+        kept_samples, kept_views = samples['points'][kept], samples['views'][kept]
+        decisions = {k: (samples['pixels'][k], kept[samples['rows'] == k]) for k in range(len(frames))}
         bridge_through = {}
         for n, fid in enumerate(accepted_bridges):
             points = bridge_samples[fid][2]
             f, sup = visibility_votes(points, np.full(len(points), len(frames) + n), voters, tsdf['sdf_trunc'], relative)
             bridge_through[fid] = seen_through(f, sup)
         owned_report['freespace'] = dict(margin=tsdf['sdf_trunc'], relative=relative, dropped_fraction=round(float(through.mean()), 4),
-                                         dropped_after_ownership=round(float((through & kept).sum() / max(kept.sum(), 1)), 4),
                                          bridge_dropped={fid: round(float(t.mean()), 4) for fid, t in bridge_through.items()})
         masked = {}
         def owned_frames():
@@ -303,9 +323,10 @@ def main(argv=None):
             for fid, (accepted, bridge) in bridges.items():
                 if not accepted:
                     continue
-                keep, (v, u), points = bridge_samples[fid]
+                keep, (v, u), points, views = bridge_samples[fid]
                 # Bridges come last in rank and only fill areas no kept surface covers (Decision 10).
-                clear = ~masked_by(points, kept_samples, max_distance, owned_report['tolerance'], agree_allowed=False) \
+                clear = ~masked_by(points, kept_samples, max_distance, owned_report['tolerance'], agree_allowed=False,
+                                   views=views, kept_views=kept_views) \
                     & ~bridge_through[fid]
                 mask = keep.copy(); mask[keep] = block_mask(keep.shape, (v, u), clear)[keep]
                 next(row for row in bridge_rows if row['frame_id'] == fid)['integrated_pixels'] = int(mask.sum())

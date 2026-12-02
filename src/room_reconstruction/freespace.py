@@ -20,7 +20,8 @@ def visibility_votes(points, frames, cameras, margin, relative=0.0):
         z = z_points[:, 2]
         ahead = (z > 0) & (frames != j)
         pixel = z_points[ahead] @ np.asarray(camera['K'], float).T
-        u = np.floor(pixel[:, 0] / pixel[:, 2]).astype(np.int64); v = np.floor(pixel[:, 1] / pixel[:, 2]).astype(np.int64)
+        # Pixel centres sit at integer coordinates (as in world_points): round, do not floor.
+        u = np.rint(pixel[:, 0] / pixel[:, 2]).astype(np.int64); v = np.rint(pixel[:, 1] / pixel[:, 2]).astype(np.int64)
         depth = np.asarray(camera['depth'])
         inside = (u >= 0) & (v >= 0) & (u < depth.shape[1]) & (v < depth.shape[0])
         index = np.flatnonzero(ahead)[inside]
