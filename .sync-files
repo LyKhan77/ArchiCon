@@ -192,3 +192,5 @@ scripts/scaffold_place_refine.py
 tests/test_scaffold_place_refine.py
 src/room_reconstruction/ownership.py
 tests/test_ownership.py
+src/room_reconstruction/surface_stacking.py
+tests/test_surface_stacking.py
