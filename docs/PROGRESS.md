@@ -68,6 +68,39 @@
 - **Trade-off:** triangles 5.67 M against 12.9 M in baseline2 `main` + `001` + `002`. Duplicates are removed at the same voxel size (0.01329), and about 3% of the surface has small holes.
 - **Next:** the user's visual review of `tour-002.html`.
 
+### Phase 3c: holes found in the visual review, rank-order ownership
+
+**Finding (user's visual review of `phase3-003/tour-002`).** There were many blocky holes. Only 0.44% of vertices are near black, so these are holes, not colour.
+
+**Causes, measured on 5.6 M samples (36% masked).**
+- **Inconsistent winner rules.** Cell ownership uses the summed quality; the per-point conflict uses the mean. Together they masked 17% of samples under both rules, and 9% of masked samples had no kept replacement within `sdf_trunc`.
+- **No orientation check.** 42% of conflict-masked samples lay on surfaces more than 45° from the foreign plane (for example, a floor next to another segment's wall).
+- **Area lost from the top:** 5.3% of 5 cm columns. At 2 voxels only 60% of the earlier surface was covered. The handoff check at 18 cm (97%) was too lenient to see it.
+
+**Fix (`99dee6f`, `7ad6d07`).**
+- Segments are ranked by median point quality. Going down the rank, a sample is dropped only when a better segment's *kept* sample lies within the Phase 2 reach on a surface of the same orientation (normals within 45°) and it sits further off that surface than `sdf_trunc`.
+- Every dropped sample therefore has a replacement (measured: 0 without one). The cell rule is removed.
+- Bridges come last and only fill where no kept surface is within reach.
+- The tolerance is `sdf_trunc`, not the gap-1 tolerance. With 7 mm (`phase3-004`), every overlap turned into scattered 4×4 fragments, because DA3 disagrees by about 6 cm between visits. That run had stacking 2.08% against 1.44% for control, in every segment. Layers within the TSDF truncation are averaged into one surface anyway.
+
+| Run | Ownership | Dropped samples | Stacking | Covered at 2 voxels | Top-down columns lost | Triangles |
+|---|---|---|---|---|---|---|
+| `phase3-003` | cells + per-point, 7 mm | 36% | 0.45% | 60%* | 5.3%* | 5.67 M |
+| `phase3-004` | rank order, 7 mm | 30% | 2.08% | 89.6% | 0.5% | 12.37 M |
+| `phase3-005` | rank order, `sdf_trunc` | 1.6% | 1.54% | 97.5% | 0.1% | 12.31 M |
+| control | none | 0 | 1.44% | — | — | 12.15 M |
+
+\* `phase3-003` is measured against `phase3-002`; the others against control.
+
+**Tour.** `phase3-005/tour-001.html` is 90.3 MiB (divisor 630.6), with 2.11 M scaffold viewer triangles.
+
+**Reading.**
+- The trade-off is measured:
+  - aggressive ownership (`phase3-003`) removes stacking but tears holes;
+  - TSDF-consistent ownership (`phase3-005`) has no holes, and its stacking equals a plain one-world TSDF of the placed components.
+- The plain one-world TSDF (control, 1.44%) is already 10× below the baseline2 concatenated architecture (15.3%). It is somewhat above baseline2 `main` alone (1.14%) and v005 (0.75%, measured at a smaller limit).
+- The stacking metric counts only clean doubled layers. Noise the user perceives inside the TSDF truncation (wavy, averaged surfaces) is not measured. The visual review decides.
+
 ## LingBot scaffold Phase 2: placement and segment refinement — 2 December 2026
 
 **Question.** Can the LingBot V1 trajectory place every COLMAP component in one world, and can GPU ICP between visit segments plus a pose graph remove the pose offsets at revisits?
