@@ -275,15 +275,17 @@ def main(argv=None):
             v, u = sample_pixels(keep); probe = np.zeros_like(keep); probe[v, u] = True
             bridge_samples[fid] = (keep, (v, u), world_points(bridge['depth'], bridge['K'], bridge['w2c'], probe))
             voters.append(dict(K=bridge['K'], w2c=bridge['w2c'], depth=np.where(keep, bridge['depth'], np.nan)))
-        free, support = visibility_votes(samples['points'], samples['rows'], voters, tsdf['sdf_trunc'])
+        # DA3 error grows with depth: the agreement band is 3 x the job's revisit depth error, as the Phase 2 reach.
+        relative = 3 * phase2_report['after']['revisit']['median_abs_rel']
+        free, support = visibility_votes(samples['points'], samples['rows'], voters, tsdf['sdf_trunc'], relative)
         through = seen_through(free, support)
         decisions = {k: (samples['pixels'][k], (kept & ~through)[samples['rows'] == k]) for k in range(len(frames))}
         bridge_through = {}
         for n, fid in enumerate(accepted_bridges):
             points = bridge_samples[fid][2]
-            f, sup = visibility_votes(points, np.full(len(points), len(frames) + n), voters, tsdf['sdf_trunc'])
+            f, sup = visibility_votes(points, np.full(len(points), len(frames) + n), voters, tsdf['sdf_trunc'], relative)
             bridge_through[fid] = seen_through(f, sup)
-        owned_report['freespace'] = dict(margin=tsdf['sdf_trunc'], dropped_fraction=round(float(through.mean()), 4),
+        owned_report['freespace'] = dict(margin=tsdf['sdf_trunc'], relative=relative, dropped_fraction=round(float(through.mean()), 4),
                                          dropped_after_ownership=round(float((through & kept).sum() / max(kept.sum(), 1)), 4),
                                          bridge_dropped={fid: round(float(t.mean()), 4) for fid, t in bridge_through.items()})
         masked = {}

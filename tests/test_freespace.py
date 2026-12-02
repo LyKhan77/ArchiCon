@@ -48,6 +48,13 @@ class FreeSpaceTests(unittest.TestCase):
         self.assertEqual((free[0], support[0]), (1, 2))
         self.assertFalse(seen_through(free, support)[0])
 
+    def test_far_wall_within_relative_depth_error_is_supported(self):
+        cameras = [camera_at(x, 6.4) for x in (-.2, 0, .2)]   # other views see the far wall 0.4 further (6.7%)
+        free, support = visibility_votes(np.array([[0, 0, 6.0]]), np.array([0]), cameras, MARGIN, relative=.1)
+        self.assertEqual((free[0], support[0]), (0, 2))
+        free, _ = visibility_votes(np.array([[0, 0, 6.0]]), np.array([0]), cameras, MARGIN)
+        self.assertEqual(free[0], 2)                            # an absolute margin alone calls it a floater
+
 
 if __name__ == '__main__':
     unittest.main()

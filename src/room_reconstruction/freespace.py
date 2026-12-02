@@ -8,9 +8,10 @@ seen through. The S06 filter only compares nearby-in-time frames of one componen
 import numpy as np
 
 
-def visibility_votes(points, frames, cameras, margin):
+def visibility_votes(points, frames, cameras, margin, relative=0.0):
     """Free and support vote counts per point; cameras: dicts with K (3x3), w2c (3x4/4x4) and depth (HxW, NaN/0 =
-    unobserved). frames[i] is the index of the camera the point came from; that camera never votes on it."""
+    unobserved). frames[i] is the index of the camera the point came from; that camera never votes on it.
+    The agreement band is max(margin, relative x observed depth), since depth error grows with distance."""
     points, frames = np.asarray(points, float), np.asarray(frames)
     free, support = np.zeros(len(points), int), np.zeros(len(points), int)
     for j, camera in enumerate(cameras):
@@ -26,8 +27,9 @@ def visibility_votes(points, frames, cameras, margin):
         observed = depth[v[inside], u[inside]]
         valid = np.isfinite(observed) & (observed > 0)
         index, observed, zi = index[valid], observed[valid], z[index[valid]]
-        free[index[zi < observed - margin]] += 1
-        support[index[np.abs(zi - observed) <= margin]] += 1
+        band = np.maximum(margin, relative * observed)
+        free[index[zi < observed - band]] += 1
+        support[index[np.abs(zi - observed) <= band]] += 1
     return free, support
 
 
