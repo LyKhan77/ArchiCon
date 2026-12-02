@@ -19,7 +19,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src')); sys.path.insert(0, str(ROOT / 'scripts'))
 
-from room_reconstruction.depth_consistency import find_revisits, sequence_agreement  # noqa: E402
+from room_reconstruction.depth_consistency import find_revisits, pair_agreement, sequence_agreement  # noqa: E402
 from room_reconstruction.scaffold import place_components, split_segments, transform_frame  # noqa: E402
 from scaffold_scale_experiment import load_depth_run, revisit_summary  # noqa: E402
 
@@ -88,29 +88,55 @@ def plan_edges(segments, labels, pairs):
     return odometry, junctions, loops
 
 
+OVERLAP_KEPT = .5  # a move may not lose more than half of the pixels its pairs share
+
+
+def agreement(frames, w2c, pairs):
+    """Median within-5% agreement over `pairs` and the total pixels they share (None, 0 when nothing overlaps)."""
+    rows = [pair_agreement(frames['depth'][i], frames['depth'][j], frames['K'][i], frames['K'][j], w2c[i], w2c[j])
+            for i, j in pairs]
+    rows = [r for r in rows if r['within_5pct'] is not None]
+    return (float(np.median([r['within_5pct'] for r in rows])) if rows else None), sum(r['pixels'] for r in rows)
+
+
+def improves(before, after):
+    """`after` agrees better than `before` and keeps at least half of its overlap."""
+    return (before[0] is not None and after[0] is not None and after[0] > before[0]
+            and after[1] >= OVERLAP_KEPT * before[1])
+
+
 def raises_agreement(frames, segments, a, b, transform, pairs):
     """True when moving segment b by `transform` (b points onto a) raises the depth agreement of `pairs`."""
-    depth, K, w2c = frames['depth'], frames['K'], frames['w2c']
+    w2c = frames['w2c']
     moved = np.array(w2c, float)
     for k in np.flatnonzero(np.asarray(segments) == b):
         E = np.eye(4); E[:moved.shape[1]] = moved[k]
         moved[k] = (E @ np.linalg.inv(transform))[:moved.shape[1]]
-    before = revisit_summary(depth, K, w2c, pairs)['within_5pct']
-    after = revisit_summary(depth, K, moved, pairs)['within_5pct']
-    return before is not None and after is not None and after > before
+    return improves(agreement(frames, w2c, pairs), agreement(frames, moved, pairs))
+
+
+def floor_odometry(odometry):
+    """Odometry edges without overlap keep COLMAP's relative pose at the median information of overlapping ones,
+    and stay out of the fitness/RMSE reference that ICP edges are gated against."""
+    reference = [r for r in odometry if r['fitness'] > 0]
+    if not reference:
+        return odometry, reference
+    floor = np.median([np.asarray(r['information'], float) for r in reference], axis=0)
+    return [r if r['fitness'] > 0 else dict(r, information=floor) for r in odometry], reference
 
 
 def best_corrections(frames, segments, node, pairs, options):
     """Apply each (name, corrections) option to the cameras; keep the one whose `pairs` agree best (first on ties)."""
     w2c = np.asarray(frames['w2c'], float); best = None
+    _, shared = agreement(frames, w2c, pairs)
     for name, corrections in options:
         refined = []
         for E, s in zip(w2c, segments):
             full = np.eye(4); full[:w2c.shape[1]] = E
             refined.append((full @ np.linalg.inv(corrections[node[int(s)]]))[:w2c.shape[1]])
         refined = np.stack(refined)
-        score = revisit_summary(frames['depth'], frames['K'], refined, pairs)['within_5pct']
-        score = -1.0 if score is None else score
+        score, pixels = agreement(frames, refined, pairs)
+        score = -1.0 if score is None or pixels < OVERLAP_KEPT * shared else score
         if best is None or score > best[0]:
             best = (score, refined, name)
     return best[1], best[2]
@@ -142,12 +168,12 @@ def refine(frames, pairs, segments, root, device):
     node = {s: k for k, s in enumerate(order)}
     clouds = {s: frames_cloud(depth[segments == s], K[segments == s], w2c[segments == s], voxel, device) for s in ids}
     planned_odometry, planned_junctions, loop_pairs = plan_edges(segments, labels, pairs)
-    odometry = [dict(identity_edge(clouds[b], clouds[a], max_distance, device), source=node[b], target=node[a], loop=False)
-                for a, b in planned_odometry]
+    odometry, reference = floor_odometry([dict(identity_edge(clouds[b], clouds[a], max_distance, device), source=node[b],
+                                               target=node[a], loop=False) for a, b in planned_odometry])
     def registered(segment_pairs, frame_pairs, reach):
         rows = []
         for a, b in segment_pairs:
-            result = register_segments(clouds[b], clouds[a], reach, device)
+            result = register_segments(clouds[b], clouds[a], reach, device, score_distance=max_distance)
             served = [(i, j) for i, j in frame_pairs if {int(segments[i]), int(segments[j])} == {a, b}]
             rows.append(dict(result, source=node[b], target=node[a], loop=True,
                              raises=raises_agreement(frames, segments, a, b, result['transform'], served)))
@@ -155,8 +181,8 @@ def refine(frames, pairs, segments, root, device):
     junctions = registered(planned_junctions, adjacent, junction_distance)
     loops = registered(loop_pairs, pairs, max_distance)
     # An ICP edge is kept when it overlaps as well as the job's odometry and raises the agreement of its own pairs.
-    kept_junctions = [r for r in select_loop_edges(junctions, odometry) if r['raises']]
-    kept_loops = [r for r in select_loop_edges(loops, odometry) if r['raises']]
+    kept_junctions = [r for r in select_loop_edges(junctions, reference) if r['raises']]
+    kept_loops = [r for r in select_loop_edges(loops, reference) if r['raises']]
     # Loops are used only when the optimised graph as a whole raises revisit agreement over the graph without them.
     options = [('without_loops', optimise_segments(len(order), odometry + kept_junctions, max_distance))]
     if kept_loops:
@@ -171,8 +197,9 @@ def refine(frames, pairs, segments, root, device):
     return refined, dict(graph=chosen, max_distance=max_distance, junction_distance=junction_distance, voxel=voxel, segments=len(ids), odometry=len(odometry),
                          junction_candidates=len(junctions), junctions_kept=len(kept_junctions),
                          loop_candidates=len(loops), loops_kept=len(kept_loops),
-                         odometry_fitness_median=float(np.median([r['fitness'] for r in odometry])) if odometry else None,
-                         odometry_rmse_median=float(np.median([r['inlier_rmse'] for r in odometry])) if odometry else None,
+                         odometry_without_overlap=len(odometry) - len(reference),
+                         odometry_fitness_median=float(np.median([r['fitness'] for r in reference])) if reference else None,
+                         odometry_rmse_median=float(np.median([r['inlier_rmse'] for r in reference])) if reference else None,
                          junction_edges=stats(junctions), loop_edges=stats(loops), segments_moved=len(moved),
                          correction_shift_max=max(shift), correction_shift_median=float(np.median(shift)))
 

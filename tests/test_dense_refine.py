@@ -52,6 +52,16 @@ class DenseRefineTests(unittest.TestCase):
         np.testing.assert_allclose(result['transform'] @ T, np.eye(4), atol=5e-3)
         self.assertGreater(result['fitness'], .9)
 
+    def test_register_segments_scores_at_the_requested_distance(self):
+        from room_reconstruction.dense_refine import register_segments
+        reg = self.o3d.t.pipelines.registration
+        source, target = self.cloud(corner_scene(small_transform(2.0, (.03, -.02, .01)))), self.cloud(corner_scene())
+        result = register_segments(source, target, max_distance=.3, device=self.device, score_distance=.06)
+        T = self.o3d.core.Tensor(result['transform'], self.o3d.core.float64)
+        expected = reg.evaluate_registration(source, target, .03, T)
+        self.assertAlmostEqual(result['fitness'], float(expected.fitness), places=6)
+        self.assertAlmostEqual(result['inlier_rmse'], float(expected.inlier_rmse), places=6)
+
     def test_optimise_segments_closes_loop(self):
         from room_reconstruction.dense_refine import optimise_segments
         # Four segments in a chain; the loop 3 -> 0 says segment 3 sits 0.1 off in X.

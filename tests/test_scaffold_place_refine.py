@@ -41,6 +41,17 @@ class PlanEdgesTests(unittest.TestCase):
         self.assertEqual(loops, [(0, 4)])
 
 
+class OdometryFloorTests(unittest.TestCase):
+    def test_odometry_without_overlap_gets_the_median_information_and_leaves_the_reference(self):
+        info = [np.eye(6) * w for w in (100., 300., 0.)]
+        odometry = [dict(fitness=.6, inlier_rmse=.03, information=info[0]), dict(fitness=.8, inlier_rmse=.04, information=info[1]),
+                    dict(fitness=0., inlier_rmse=0., information=info[2])]
+        floored, reference = load_script().floor_odometry(odometry)
+        np.testing.assert_allclose(floored[2]['information'], np.eye(6) * 200.)
+        np.testing.assert_allclose(floored[0]['information'], info[0])
+        self.assertEqual(len(reference), 2)
+
+
 class EdgeAgreementTests(unittest.TestCase):
     def test_edge_kept_only_when_it_raises_agreement_of_its_pairs(self):
         # Both frames see a wall at z = 2; frame 1 is placed 0.2 too far back, so its depth lands at z = 1.8.
@@ -51,6 +62,14 @@ class EdgeAgreementTests(unittest.TestCase):
         gain = load_script().raises_agreement
         self.assertTrue(gain(frames, segments, 0, 1, fix, [(0, 1)]))
         self.assertFalse(gain(frames, segments, 0, 1, np.eye(4), [(0, 1)]))
+
+    def test_edge_that_pushes_the_view_out_of_overlap_is_not_kept(self):
+        # Fixing the depth but also sliding frame 1 sideways leaves a sliver that agrees; overlap collapses.
+        K = np.array([[50., 0, 32], [0, 50., 24], [0, 0, 1]])
+        w2c = np.stack([np.eye(4), np.eye(4)])[:, :3]; w2c[1, 2, 3] = .2
+        frames = dict(depth=np.full((2, 48, 64), 2.0), K=np.stack([K, K]), w2c=w2c)
+        slide = np.eye(4); slide[0, 3], slide[2, 3] = 2.3, .2
+        self.assertFalse(load_script().raises_agreement(frames, np.array([0, 1]), 0, 1, slide, [(0, 1)]))
 
     def test_best_corrections_picks_the_option_with_higher_agreement(self):
         K = np.array([[50., 0, 32], [0, 50., 24], [0, 0, 1]])

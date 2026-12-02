@@ -31,8 +31,12 @@ def frames_cloud(depth, K, w2c, voxel, device, stride=4):
     return cloud
 
 
-def register_segments(source, target, max_distance, device):
-    """Point-to-plane ICP (two scales); `transform` maps source points onto the target."""
+def register_segments(source, target, max_distance, device, score_distance=None):
+    """Point-to-plane ICP (two scales); `transform` maps source points onto the target.
+
+    Fitness, RMSE and information are scored at `score_distance / 2` (default: `max_distance`), so edges searched
+    with different reaches are compared like for like.
+    """
     import open3d as o3d
     reg = o3d.t.pipelines.registration
     dev = o3d.core.Device(device)
@@ -43,21 +47,24 @@ def register_segments(source, target, max_distance, device):
         o3d.utility.DoubleVector([max_distance, max_distance / 2]),
         o3d.core.Tensor(np.eye(4), o3d.core.float64), reg.TransformationEstimationPointToPlane())
     transform = result.transformation.cpu().numpy()
-    information = reg.get_information_matrix(source.to(dev), target.to(dev), max_distance / 2,
-                                             o3d.core.Tensor(transform, o3d.core.float64)).cpu().numpy()
-    return dict(transform=transform, fitness=float(result.fitness), inlier_rmse=float(result.inlier_rmse),
-                information=information)
+    scored = _score(source.to(dev), target.to(dev), (score_distance or max_distance) / 2, transform)
+    return dict(scored, transform=transform)
+
+
+def _score(source, target, distance, transform):
+    import open3d as o3d
+    reg = o3d.t.pipelines.registration
+    T = o3d.core.Tensor(np.asarray(transform, float), o3d.core.float64)
+    result = reg.evaluate_registration(source, target, distance, T)
+    return dict(fitness=float(result.fitness), inlier_rmse=float(result.inlier_rmse),
+                information=reg.get_information_matrix(source, target, distance, T).cpu().numpy())
 
 
 def identity_edge(source, target, max_distance, device):
     """Edge that keeps the existing relative pose (consistent COLMAP neighbours); fitness, RMSE and information at it."""
     import open3d as o3d
-    reg = o3d.t.pipelines.registration
-    dev = o3d.core.Device(device); identity = o3d.core.Tensor(np.eye(4), o3d.core.float64)
-    result = reg.evaluate_registration(source.to(dev), target.to(dev), max_distance / 2, identity)
-    information = reg.get_information_matrix(source.to(dev), target.to(dev), max_distance / 2, identity).cpu().numpy()
-    return dict(transform=np.eye(4), fitness=float(result.fitness), inlier_rmse=float(result.inlier_rmse),
-                information=information)
+    dev = o3d.core.Device(device)
+    return dict(_score(source.to(dev), target.to(dev), max_distance / 2, np.eye(4)), transform=np.eye(4))
 
 
 def select_loop_edges(loop_results, odometry_results):
