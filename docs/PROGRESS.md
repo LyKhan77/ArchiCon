@@ -56,6 +56,50 @@
   - The user's visual review is pending.
 - **A rerun found that the loop-check decision was bound to the pairs run ID.** S03L had rerun after shared-module edits and produced byte-identical evidence, so the binding is now the evidence SHA.
 
+## LingBot-Map V1 pilot on `lantai3-pt1-loop2` — 1 December 2026
+
+- **What ran.**
+  - Model: `robbyant/lingbot-map` `lingbot-map-long.pt`, Apache 2.0, revision `e8984048`, 4,632,303,465 B.
+  - Environment: new server `.venv-lingbot` (Python 3.11, torch 2.8.0+cu128) with `vendor/lingbot-map` at `0d9b790b`.
+  - Script: `scripts/lingbot_pilot.py`. This is an experiment, not a pipeline stage. Jobs and deliveries were not touched.
+- **Input.** The same 306 S02 keyframes as the baseline. The upstream `crop` preprocessing gives 518×518, so part of each frame's field of view is cropped.
+- **Memory.**
+  - SDPA attention ran out of memory on the 16 GB RTX 5080 at keyframe interval 1, 2 and 4.
+  - Interval 8 fit: peak 12.99 GiB reserved, within the 14 GiB budget, 54.9 s inference.
+  - Every frame still gets a pose and depth; only every 8th frame enters the KV memory. FlashInfer (paged KV) is untried.
+- **Output.**
+  - One continuous trajectory for all 306 frames. COLMAP registered 265/306.
+  - The point head is absent, so world points were unprojected from depth, intrinsics and pose. 16.4 M of 20.5 M points have `depth_conf > 1.5`.
+  - Arbitrary scale. Up comes from the mean camera axis. The cut uses the S07 rule.
+- **Maps for review.** `outputs/experiments/lingbot-pilot-loop2/map-004/lingbot-topdown.png` (and `-path.png` with the camera path), compared against `end_product/lantai3-pt1-loop2/v002/denah/main-topdown.png`. Server-side predictions are kept in `outputs/experiments/lingbot-pilot-loop2/infer-004/`. Attempts 001–003 failed before saving; their folders hold no results.
+- The user judged the LingBot map clean.
+- Point tour for a 3D check: `outputs/experiments/lingbot-pilot-loop2/tour-005.html` (66 MiB, offline). It holds 3,000,000 voxel-sampled points (one per 1/1500 of the scene span), 306 cameras, the camera path and the Peta warna map. The viewer now draws glTF POINTS primitives as 2-pixel dots. These are points, not a TSDF mesh.
+- The user found the point tour still dotty. The second run fixed both pilot weaknesses and fused a mesh:
+  - **`infer-006`: whole frames.** Portrait 1080×1920 frames are rotated 90° for LingBot (upstream `rotate_clockwise_90`) and rotated back afterwards, so nothing is cropped. Processed size is 518×294.
+  - **FlashInfer.** The server's CUDA 12.8 toolkit was used through `CUDA_HOME`, without changing the system. Keyframe interval 1 then fits: every frame enters the model memory, peak 12.64 GiB reserved, 54.6 s.
+  - **`fuse-006`: TSDF fusion with the baseline S06 code.** It uses `spatial_masks` (confidence quantile 0.02, edge 0.08, no people masks), `scene_parameters` (median depth / 100 voxel, 8-voxel truncation) and `integrate_mesh`. Result: 16.57 M triangles in the full mesh, and 1.54 M triangles in the viewer mesh (S07 clustering at 1/450 of the extent).
+- Mesh tour: `outputs/experiments/lingbot-pilot-loop2/tour-006.html` (40.6 MiB). It holds 306 cameras and the Peta warna map from the mesh, and loads without console errors. Review is pending with the user.
+- **Review of tour-006: the user found the mesh broken and very unclear.**
+- **Numeric analysis.** No interior imagery was viewed. Method: reproject each frame's confident depth into the frame k keyframes later and compare with that frame's depth. The table shows the median absolute relative error and the share of points within 5%.
+
+  | Run | Input | KV interval | gap 1 | gap 3 | gap 10 |
+  |---|---|---|---|---|---|
+  | Baseline DA3 + COLMAP (265 frames) | 504×280 | — | 0.6% / 97% | 1.2% / 91% | 3.9% / 60% |
+  | 004 LingBot | crop 518×518 (top/bottom lost) | 8 | 2.0% / 81% | 2.7% / 72% | 4.6% / 53% |
+  | 010 LingBot | upright whole frame 294×518 | 1 | 2.9% / 69% | 6.0% / 45% | 11.1% / 24% |
+  | 006 / 008 LingBot | rotated 90° (FlashInfer / SDPA) | 1 | 5.8% / 43% | 10.2% / 25% | 17.6% / 13% |
+  | 009 LingBot | rotated 90° | 8 | 10.2% / 25% | 16.9% / 15% | 22.1% / 12% |
+
+- **Findings.**
+  - Rotated input caused the broken mesh: depth is 3–5× less consistent than with upright crop input. FlashInfer had no effect (006 equals 008).
+  - Edge alignment between depth and image is normal in every run, so the rotate-back code is correct.
+  - Even the best LingBot depth is about 3.5× less consistent between neighbouring frames than the pose-conditioned DA3 depth. TSDF needs that local consistency.
+  - LingBot's strength is one continuous trajectory over all 306 frames. Its clean top-down look comes from the 2D projection hiding local depth errors.
+- **Other runs.**
+  - 007 (crop with FlashInfer) ran out of memory while allocating the paged cache for square frames.
+  - The `fuse-004` mesh tour is `outputs/experiments/lingbot-pilot-loop2/tour-004-mesh.html`.
+  - The preprocessing default stays `crop`.
+
 ## Top-down colour map on `lantai3-pt1-loop2` — 1 December 2026
 
 - `repackage --job-id lantai3-pt1-loop2 --rebuild` restarted the finished server worker. S02, S03, S03_continuity, S03L, S05 depth, S06 and S06R were reused; only S06G_global and S07_tour ran again (CPU, no GPU).
