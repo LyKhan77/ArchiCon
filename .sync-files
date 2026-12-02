@@ -180,3 +180,5 @@ configs/paths.server.example.yaml
 docs/SETUP.md
 src/room_reconstruction/depth_scale.py
 tests/test_depth_scale.py
+scripts/scaffold_scale_experiment.py
+tests/test_scaffold_scale_experiment.py
