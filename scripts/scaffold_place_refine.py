@@ -55,6 +55,20 @@ def load_components(job_directory):
     return {cid: (run_id, load_depth_run(resolve_run_dir(ROOT, run_id))) for cid, run_id in runs.items()}
 
 
+def to_grid(depth, K, shape):
+    """Nearest-neighbour resample of a depth map onto `shape` (H, W) with matching pixel-centre intrinsics."""
+    depth, K = np.asarray(depth), np.asarray(K, float)
+    if depth.shape == tuple(shape):
+        return depth, K
+    sy, sx = shape[0] / depth.shape[0], shape[1] / depth.shape[1]
+    rows = np.minimum((np.arange(shape[0]) / sy).astype(int), depth.shape[0] - 1)
+    cols = np.minimum((np.arange(shape[1]) / sx).astype(int), depth.shape[1] - 1)
+    scaled = K.copy()
+    scaled[0, 0], scaled[0, 2] = K[0, 0] * sx, (K[0, 2] + .5) * sx - .5
+    scaled[1, 1], scaled[1, 2] = K[1, 1] * sy, (K[1, 2] + .5) * sy - .5
+    return depth[np.ix_(rows, cols)], scaled
+
+
 def place(components, lingbot, include=()):
     """Accepted components, plus the second-chance candidates in `include`, mapped into the root world."""
     placed = place_components(lingbot, {cid: {f: centre(E) for f, E in zip(d['frame_ids'], d['w2c'])}
@@ -63,9 +77,11 @@ def place(components, lingbot, include=()):
     for cid in placed['accepted'] + [c for c in include if c in placed['candidates']]:
         d = components[cid][1]
         matrix = placed['to_root'][cid] if cid in placed['to_root'] else placed['candidates'][cid]
+        grid = components[placed['root']][1]['depth'].shape[1:]  # a component may have its own DA3 grid
         for k, fid in enumerate(d['frame_ids']):
             w2c, scale = transform_frame(d['w2c'][k], matrix)
-            rows.append((d['times'][k], fid, cid, (d['depth'][k] * scale).astype(np.float32), d['K'][k], w2c, scale))
+            depth, K = to_grid(d['depth'][k], d['K'][k], grid)
+            rows.append((d['times'][k], fid, cid, (depth * scale).astype(np.float32), K, w2c, scale))
     rows.sort(key=lambda row: (row[0], row[1]))
     frames = dict(times=np.array([r[0] for r in rows]), frame_ids=[r[1] for r in rows], labels=np.array([r[2] for r in rows]),
                   depth=np.stack([r[3] for r in rows]), K=np.stack([r[4] for r in rows]), w2c=np.stack([r[5] for r in rows]),

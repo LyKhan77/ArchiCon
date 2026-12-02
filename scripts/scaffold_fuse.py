@@ -248,8 +248,9 @@ def main(argv=None):
             near = bridge_model_rows(times, frames.ids, frames.components, root, plan['times'][fid], MODEL_NEIGHBOURS)
             loaded = {k: frames.load(k) for k in near}
             def cloud(keys):
-                return frames_cloud(np.stack([loaded[k]['depth'] for k in keys]), np.stack([loaded[k]['K'] for k in keys]),
-                                    np.stack([loaded[k]['w2c'] for k in keys]), voxel, device)
+                # Lists, not stacks: components may have different DA3 grids.
+                return frames_cloud([loaded[k]['depth'] for k in keys], [loaded[k]['K'] for k in keys],
+                                    [loaded[k]['w2c'] for k in keys], voxel, device)
             reference = [identity_edge(cloud([k]), cloud([j for j in near if j != k]), max_distance, device) for k in near[:2]]
             result = register_segments(frames_cloud(bridge['depth'][None], bridge['K'][None], bridge['w2c'][None], voxel, device),
                                        cloud(list(near)), max_distance, device)

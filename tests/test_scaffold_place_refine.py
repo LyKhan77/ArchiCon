@@ -83,6 +83,18 @@ class EdgeAgreementTests(unittest.TestCase):
         np.testing.assert_allclose(np.linalg.inv(np.r_[refined[1], [[0, 0, 0, 1]]])[:3, 3], 0, atol=1e-9)
 
 
+class GridTests(unittest.TestCase):
+    def test_depth_on_another_grid_is_resampled_with_scaled_intrinsics(self):
+        K = np.array([[100., 0, 21.5], [0, 100., 37.5], [0, 0, 1]])
+        depth = np.arange(76 * 44, dtype=np.float32).reshape(76, 44)
+        out, K2 = load_script().to_grid(depth, K, (76, 42))
+        self.assertEqual(out.shape, (76, 42))
+        np.testing.assert_allclose(K2[0], [100 * 42 / 44, 0, (21.5 + .5) * 42 / 44 - .5])
+        np.testing.assert_allclose(K2[1], K[1])
+        same, K3 = load_script().to_grid(depth, K, (76, 44))
+        self.assertIs(same, depth); np.testing.assert_allclose(K3, K)
+
+
 class SecondChanceTests(unittest.TestCase):
     def frames(self, candidate_offset):
         # A wall at z = 2 seen by five cameras in time order; the candidate's camera may sit too far back.
