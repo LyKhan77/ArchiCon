@@ -137,6 +137,39 @@ Part of the noise is already in baseline2 `main`; the rest comes from merging co
 - **Colours and map:** mean RGB 0.573 / 0.551 / 0.513; top-down coverage 0.325, median grey 155.
 - **Tour:** `phase3-006/tour-001.html` is 87.0 MiB (divisor 757.7), with 1.59 M scaffold viewer triangles.
 
+### Second video: `lantai2_B_part3` (`lantai2-pt1-e2`, 4 COLMAP components)
+
+The existing job is reused (S02 from `lantai2-pt1`, its own E2 cameras, S05 at 504, `voxel_divisor` 80).
+
+**LingBot V1 inference** (`lingbot-pilot-lantai2-pt1/infer-003`): crop + SDPA, keyframe interval 8, 381 frames in 112 s.
+- `auto` picks FlashInfer, which runs out of memory allocating the paged cache for square crop frames (`infer-001`, `002`).
+- Peak reserved was 15.03 GiB, above the script's `--budget-gib 14`, which `lingbot_pilot.py` does not enforce. The GPU was exclusive under the lock.
+
+**Phase 2** (`phase2-001`).
+- `main` (313 frames, RMS 1.23%), `component_001` (63, 3.04%) and `component_003` (13, 0.67%) are placed. `component_002` (26, 5.75%) is rejected. 389 of 415 frame rows are in one world.
+- 21 segments; 5/6 junctions and 2/10 loops kept. The graph without loops was chosen.
+
+| Measure | Before | After |
+|---|---|---|
+| Revisit within 5% | 56.0% | **75.6%** |
+| Junction within 5% | 48.9% | 73.1% |
+| Gap 1 | 96.4% | 96.4% |
+
+**Phase 3** (`phase3-001`).
+- The bridge DA3 run stopped at the resource guard: server disk had 46.9 GiB free against the required 50 GiB. Fusion ran without bridges.
+- Ownership kept 99.3% of samples; free space dropped 13.2%.
+
+| Mesh | Worlds in tour | Triangles | Mean RGB | Stacking | Floaters median / p90 |
+|---|---|---|---|---|---|
+| scaffold (owned) | 2 (scaffold + `component_002`) | 3.90 M | 0.469 / 0.460 / 0.420 | 0.43% | 3.9% / 47.5% |
+| control | — | 4.86 M | 0.469 / 0.463 / 0.425 | 0.48% | 15.7% / 71% |
+| delivered `lantai2-pt1-e2` tour | 4 separate | main 3.71 M | 0.474 / 0.462 / 0.421 | main 0.37% | — |
+| delivered S06G architecture | — | 5.61 M | — | **14.6%** | — |
+
+- **Holes:** covered at 2 voxels 83.7%, top-down columns lost 0.2%.
+- **Top-down map:** coverage 0.293, median grey 131. The video is darker than lantai3.
+- **Tour:** `phase3-001/tour-001.html` is 50.1 MiB (divisor 630), with 381 path cameras.
+
 ## LingBot scaffold Phase 2: placement and segment refinement — 2 December 2026
 
 **Question.** Can the LingBot V1 trajectory place every COLMAP component in one world, and can GPU ICP between visit segments plus a pose graph remove the pose offsets at revisits?
