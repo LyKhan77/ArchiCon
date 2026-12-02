@@ -1,5 +1,46 @@
 # Progres eksekusi — 26 Oktober 2026
 
+## LingBot scaffold Phase 2: placement and segment refinement — 2 December 2026
+
+**Question.** Can the LingBot V1 trajectory place every COLMAP component in one world, and can GPU ICP between visit segments plus a pose graph remove the pose offsets at revisits?
+
+**Method.** `scripts/scaffold_place_refine.py` reads the job's S05 depth runs and the pilot predictions (`lingbot-pilot-loop2/infer-004`). It writes `outputs/experiments/lingbot-scaffold/JOB/phase2-NNN/{report.json,poses.npz}`.
+- **Placement:** trimmed Sim3 of each component onto the LingBot centres. A component is accepted when its RMS is at most 3× the root's RMS.
+- **Segments:** a segment breaks on a component change or after 2× the median depth of path.
+- **Edges:** odometry edges come from ICP between consecutive segments of one component. Loop edges come from segment pairs that share a revisit.
+- **Pose graph:** Open3D LM, with node 0 = the root's first segment.
+- **Placement fix (`3b4bd37`):** camera walks on one floor are near-planar (third singular value 0.5–1% of the first). The unconstrained Umeyama optimum on baseline2 `main` was a reflection: proper rotation RMS 1.83%, mirror RMS 1.83%. The scaffold now takes the best proper rotation (`fit_similarity(proper_inputs=True)`). `model_merge` keeps the strict guard.
+
+**Placement (`lantai3-pt1-baseline2`, phase2-001).**
+
+| Component | Frames | RMS / extent | Result |
+|---|---|---|---|
+| `main` (root) | 211 | 1.44% | accepted |
+| `component_001` | 61 | 1.48% | accepted |
+| `component_002` | 27 | 1.55% | accepted |
+| `component_003` | 24 | 5.00% | rejected (residual) |
+| `component_004` | 3 | 4.92% | rejected (residual) |
+
+299 of 326 frames are in one world.
+
+**Refinement.**
+
+| Job | Segments | Odometry / loop candidates / kept | Correction shift median / max | Gap 1 within 5% | Gap 10 | Revisit within 5% | Cross-component revisit |
+|---|---|---|---|---|---|---|---|
+| `lantai3-pt1-loop2`, before | 11 | — | — | 97.8% | 72.6% | 64.3% (12 pairs) | none |
+| `lantai3-pt1-loop2`, after (phase2-002) | 11 | 10 / 2 / 2 | 9.3 cm / 19.0 cm | 97.8% | 72.8% | 60.1% | none |
+| `lantai3-pt1-baseline2`, before = after (phase2-001) | 50 | 9 / 3 / 3 | 0 / 0 (graph not connected) | 96.6% | 82.1% | 65.7% (12 pairs) | 0 pairs |
+
+**Diagnosis (per-edge ICP).**
+- **Odometry ICP adds noise.** Consecutive segments of loop2 `main` already agree (gap 1 97.8%). Yet ICP moved them by 4–18 cm and 0.3–2.3°, with fitness 0.34–0.84. The inlier RMSE (3.2–4.1 cm) is about a quarter of the 13 cm correspondence distance, so DA3 noise sets the ICP equilibrium. The pose graph spreads that noise, and revisit agreement drops 4 points.
+- **Baseline2 components interleave.** `component_001` and `component_002` take alternate frames over the same stretch of video, so 38 one-frame segments alternate labels. Odometry needs the same label, so there are no edges between them and the graph is disconnected. All 12 revisit pairs lie inside `main`; the revisit finder (path ≥ 2× depth) never pairs frames that are close in time across components.
+
+**Gate: not passed.**
+- Placement: passed (one world, 92% of frames).
+- Loop edges: none cross-component.
+- Pose graph: odometry ICP noise lowers revisit agreement (64.3% → 60.1%).
+- Gap 1: did not drop.
+
 ## LingBot scaffold Phase 1: depth scale on revisits — 2 December 2026
 
 **Question.** Does a per-frame DA3 depth scale correction remove the stacking at revisited places inside one COLMAP world? Phase 1 is the gate before LingBot placement and dense refinement.
