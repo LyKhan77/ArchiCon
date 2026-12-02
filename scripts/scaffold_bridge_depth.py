@@ -211,7 +211,7 @@ def main(argv=None):
     artifacts, windows = [], []
     for bridges, placed in plan['windows']:
         order = sorted(bridges + placed, key=lambda f: plan['times'][f])
-        w2c = np.stack([np.linalg.inv(poses[f])[:3] for f in order]).astype(np.float32)
+        w2c = np.stack([np.linalg.inv(poses[f]) for f in order]).astype(np.float32)  # DA3 expects 4x4
         K = np.stack([images[f]['K'] for f in order]).astype(np.float32)
         with torch.inference_mode():
             prediction = model.inference([str(images[f]['path']) for f in order], extrinsics=w2c, intrinsics=K,
