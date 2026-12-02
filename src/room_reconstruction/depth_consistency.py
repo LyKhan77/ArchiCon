@@ -28,10 +28,38 @@ def pair_agreement(depth_i, depth_j, K_i, K_j, w2c_i, w2c_j, mask_i=None, stride
     target = depth_j[vj[inside].astype(int), uj[inside].astype(int)]
     good = np.isfinite(target) & (target > 0)
     if not good.any():
-        return dict(overlap=0.0, median_abs_rel=None, within_5pct=None)
-    rel = (z[inside][good] - target[good]) / target[good]
+        return dict(overlap=0.0, median_abs_rel=None, within_5pct=None, median_log_ratio=None, pixels=0)
+    projected_depth = z[inside][good]
+    rel = (projected_depth - target[good]) / target[good]
     return dict(overlap=float(good.sum() / max(1, len(d))), median_abs_rel=float(np.median(np.abs(rel))),
-                within_5pct=float((np.abs(rel) < .05).mean()))
+                within_5pct=float((np.abs(rel) < .05).mean()),
+                median_log_ratio=float(np.median(np.log(projected_depth / target[good]))), pixels=int(good.sum()))
+
+
+def find_revisits(K, w2c, median_depth):
+    """Pairs (i, j), i < j, where the camera returns to a place it saw before.
+
+    Thresholds come from the frames themselves: centres within frame i's median depth (it can see the
+    same surfaces), path length between them of at least twice that depth (it left and came back), and
+    optical axes within frame i's horizontal field of view. One pair per i: the nearest return.
+    """
+    K = np.asarray(K, float); depth = np.asarray(median_depth, float)
+    E = np.asarray(w2c, float)[:, :3]
+    R, t = E[:, :, :3], E[:, :, 3]
+    centres = -np.einsum('nji,nj->ni', R, t)
+    axes = R[:, 2, :]  # camera +Z in world coordinates
+    path = np.r_[0, np.cumsum(np.linalg.norm(np.diff(centres, axis=0), axis=1))]
+    distance = np.linalg.norm(centres[:, None] - centres[None], axis=2)
+    angle = np.degrees(np.arccos(np.clip(axes @ axes.T, -1, 1)))
+    fov = np.degrees(2 * np.arctan(K[:, 0, 2] / K[:, 0, 0]))
+    later = np.triu(np.ones(distance.shape, bool), 1)
+    ok = (later & (distance <= depth[:, None]) & (path[None] - path[:, None] >= 2 * depth[:, None])
+          & (angle <= fov[:, None]) & np.isfinite(distance))
+    pairs = []
+    for i in np.flatnonzero(ok.any(1)):
+        candidates = np.flatnonzero(ok[i])
+        pairs.append((int(i), int(candidates[np.argmin(distance[i, candidates])])))
+    return pairs
 
 
 def sequence_agreement(depth, K, w2c, gaps=(1, 3, 10), step=3, masks=None, stride=4):
