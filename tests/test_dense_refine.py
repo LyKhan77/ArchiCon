@@ -62,6 +62,21 @@ class DenseRefineTests(unittest.TestCase):
         self.assertAlmostEqual(result['fitness'], float(expected.fitness), places=6)
         self.assertAlmostEqual(result['inlier_rmse'], float(expected.inlier_rmse), places=6)
 
+    def test_global_register_recovers_a_large_offset(self):
+        from room_reconstruction.dense_refine import global_register
+        rng = np.random.default_rng(0)
+        box = rng.uniform([.6, .6, 0], [1.0, 1.2, .5], (3000, 3))  # a block of points
+        sphere = rng.normal(size=(2000, 3)); sphere = sphere / np.linalg.norm(sphere, axis=1, keepdims=True) * .25 + [1.5, .5, .3]
+        scene = np.r_[corner_scene(), box, sphere]
+        T = small_transform(40.0, (1.5, -.5, .3))
+        moved = scene @ T[:3, :3].T + T[:3, 3]
+        result = global_register(self.cloud(moved), self.cloud(scene), voxel=.05, max_distance=.1, device=self.device)
+        error = result['transform'] @ T
+        angle = np.degrees(np.arccos(np.clip((np.trace(error[:3, :3]) - 1) / 2, -1, 1)))
+        self.assertLess(angle, 2.0)
+        self.assertLess(np.linalg.norm(error[:3, 3]), .05)
+        self.assertGreater(result['fitness'], .5)
+
     def test_optimise_segments_closes_loop(self):
         from room_reconstruction.dense_refine import optimise_segments
         # Four segments in a chain; the loop 3 -> 0 says segment 3 sits 0.1 off in X.

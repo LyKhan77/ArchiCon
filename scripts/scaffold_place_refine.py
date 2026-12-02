@@ -69,14 +69,15 @@ def to_grid(depth, K, shape):
     return depth[np.ix_(rows, cols)], scaled
 
 
-def place(components, lingbot, include=()):
-    """Accepted components, plus the second-chance candidates in `include`, mapped into the root world."""
+def place(components, lingbot, include=(), overrides=None):
+    """Accepted components, plus the second-chance candidates in `include`, mapped into the root world (a candidate's
+    matrix may be replaced by `overrides`, e.g. from global registration)."""
     placed = place_components(lingbot, {cid: {f: centre(E) for f, E in zip(d['frame_ids'], d['w2c'])}
                                         for cid, (_, d) in components.items()})
     rows = []
     for cid in placed['accepted'] + [c for c in include if c in placed['candidates']]:
         d = components[cid][1]
-        matrix = placed['to_root'][cid] if cid in placed['to_root'] else placed['candidates'][cid]
+        matrix = placed['to_root'][cid] if cid in placed['to_root'] else (overrides or {}).get(cid, placed['candidates'][cid])
         grid = components[placed['root']][1]['depth'].shape[1:]  # a component may have its own DA3 grid
         for k, fid in enumerate(d['frame_ids']):
             w2c, scale = transform_frame(d['w2c'][k], matrix)
@@ -87,6 +88,38 @@ def place(components, lingbot, include=()):
                   depth=np.stack([r[3] for r in rows]), K=np.stack([r[4] for r in rows]), w2c=np.stack([r[5] for r in rows]),
                   scale=np.array([r[6] for r in rows]))
     return placed, frames
+
+
+def global_placement(components, lingbot, candidates, device):
+    """Re-place each candidate by global registration (FPFH + RANSAC, then ICP) of its cloud against the accepted
+    frames around it. Returns {cid: matrix} and diagnostics."""
+    from room_reconstruction.dense_refine import frames_cloud, global_register
+    _, base = place(components, lingbot)
+    depth, K, w2c = base['depth'], base['K'], base['w2c']
+    valid = np.where(np.isfinite(depth) & (depth > 0), depth, np.nan)
+    median_depth = np.nanmedian(valid.reshape(len(depth), -1), axis=1)
+    pairs = find_revisits(K, w2c, median_depth)
+    errors = [r for r in [revisit_summary(depth, K, w2c, [p])['median_abs_rel'] for p in pairs] if r is not None]
+    max_distance = 3 * float(np.median(errors)) * float(np.nanmedian(median_depth))
+    centres = np.stack([centre(E) for E in w2c])
+    matrices, report = {}, {}
+    for cid in candidates:
+        placed, frames = place(components, lingbot, [cid])
+        mine = frames['labels'] == cid
+        own = np.stack([centre(E) for E in frames['w2c'][mine]])
+        # Accepted frames whose cameras stand within the candidate's own path span (+ 2 median depths) of it.
+        reach = float(np.linalg.norm(np.ptp(own, axis=0))) + 2 * float(np.nanmedian(median_depth))
+        near = np.min(np.linalg.norm(centres[:, None] - own[None], axis=2), axis=1) <= reach
+        if near.sum() < 3:
+            report[cid] = dict(skipped='no accepted frames around'); continue
+        result = global_register(frames_cloud(frames['depth'][mine], frames['K'][mine], frames['w2c'][mine], max_distance / 2, device),
+                                 frames_cloud(depth[near], K[near], w2c[near], max_distance / 2, device),
+                                 max_distance / 2, max_distance, device)
+        matrices[cid] = np.asarray(result['transform'], float) @ placed['candidates'][cid]
+        report[cid] = dict(coarse_fitness=round(result['coarse_fitness'], 3), fitness=round(result['fitness'], 3),
+                           rmse=round(result['inlier_rmse'], 4), shift=round(float(np.linalg.norm(result['transform'][:3, 3])), 3),
+                           target_frames=int(near.sum()), voxel=max_distance / 2)
+    return matrices, report
 
 
 def candidate_verdicts(frames, w2c, labels, candidates):
@@ -269,8 +302,8 @@ def main(argv=None):
     components = load_components(directory)
     lingbot = lingbot_centres(predictions, manifest)
 
-    def run(include):
-        placed, frames = place(components, lingbot, include)
+    def run(include, overrides=None):
+        placed, frames = place(components, lingbot, include, overrides)
         depth, K, w2c, labels = frames['depth'], frames['K'], frames['w2c'], frames['labels']
         valid = np.where(np.isfinite(depth) & (depth > 0), depth, np.nan)
         median_depth = np.nanmedian(valid.reshape(len(depth), -1), axis=1)
@@ -290,11 +323,19 @@ def main(argv=None):
     # accepted components' junction agreement are dropped and the run is repeated without them.
     candidates = list(place_components(lingbot, {cid: {f: centre(E) for f, E in zip(d['frame_ids'], d['w2c'])}
                                                  for cid, (_, d) in components.items()})['candidates'])
-    placed, frames, pairs, before, segments, refined, edges = run(candidates)
+    overrides, registration = {}, {}
+    if candidates:  # LingBot misplaces a rejected component by more than ICP reaches: register it globally first
+        with FileLock(ROOT / 'outputs/.locks' / f'{uuid}.lock'):
+            import open3d as o3d
+            overrides, registration = global_placement(components, lingbot, candidates,
+                                                       'CUDA:0' if o3d.core.cuda.is_available() else 'CPU:0')
+    placed, frames, pairs, before, segments, refined, edges = run(candidates, overrides)
     verdicts = candidate_verdicts(frames, refined, frames['labels'], candidates) if candidates else {}
+    for cid in verdicts:
+        verdicts[cid]['global'] = registration.get(cid)
     passed = [c for c in candidates if verdicts[c]['accepted']]
     if passed != candidates:
-        placed, frames, pairs, before, segments, refined, edges = run(passed)
+        placed, frames, pairs, before, segments, refined, edges = run(passed, overrides)
     labels = frames['labels']
     after = measure(frames['depth'], frames['K'], refined, pairs, labels)
     accepted = placed['accepted'] + passed

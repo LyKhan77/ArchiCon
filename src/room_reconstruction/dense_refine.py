@@ -31,7 +31,7 @@ def frames_cloud(depth, K, w2c, voxel, device, stride=4):
     return cloud
 
 
-def register_segments(source, target, max_distance, device, score_distance=None):
+def register_segments(source, target, max_distance, device, score_distance=None, init=None):
     """Point-to-plane ICP (two scales); `transform` maps source points onto the target.
 
     Fitness, RMSE and information are scored at `score_distance / 2` (default: `max_distance`), so edges searched
@@ -45,7 +45,8 @@ def register_segments(source, target, max_distance, device, score_distance=None)
         o3d.utility.DoubleVector([max_distance / 2, max_distance / 4]),
         [reg.ICPConvergenceCriteria(relative_fitness=1e-6, relative_rmse=1e-6, max_iteration=50)] * 2,
         o3d.utility.DoubleVector([max_distance, max_distance / 2]),
-        o3d.core.Tensor(np.eye(4), o3d.core.float64), reg.TransformationEstimationPointToPlane())
+        o3d.core.Tensor(np.eye(4) if init is None else np.asarray(init, float), o3d.core.float64),
+        reg.TransformationEstimationPointToPlane())
     transform = result.transformation.cpu().numpy()
     scored = _score(source.to(dev), target.to(dev), (score_distance or max_distance) / 2, transform)
     return dict(scored, transform=transform)
@@ -60,6 +61,25 @@ def _score(source, target, distance, transform):
         return dict(fitness=0.0, inlier_rmse=0.0, information=np.zeros((6, 6)))
     return dict(fitness=float(result.fitness), inlier_rmse=float(result.inlier_rmse),
                 information=reg.get_information_matrix(source, target, distance, T).cpu().numpy())
+
+
+def global_register(source, target, voxel, max_distance, device):
+    """Placement without a good initial guess: FPFH features + RANSAC (rigid), then the point-to-plane ICP of
+    register_segments from that start. `transform` maps source points onto the target."""
+    import open3d as o3d
+    reg = o3d.pipelines.registration
+    def prepared(cloud):
+        legacy = cloud.to_legacy().voxel_down_sample(voxel)
+        legacy.estimate_normals(o3d.geometry.KDTreeSearchParamHybrid(radius=2 * voxel, max_nn=30))
+        return legacy, reg.compute_fpfh_feature(legacy, o3d.geometry.KDTreeSearchParamHybrid(radius=5 * voxel, max_nn=100))
+    (s, fs), (t, ft) = prepared(source), prepared(target)
+    o3d.utility.random.seed(0)
+    coarse = reg.registration_ransac_based_on_feature_matching(
+        s, t, fs, ft, True, 1.5 * voxel, reg.TransformationEstimationPointToPoint(False), 3,
+        [reg.CorrespondenceCheckerBasedOnEdgeLength(.9), reg.CorrespondenceCheckerBasedOnDistance(1.5 * voxel)],
+        reg.RANSACConvergenceCriteria(100000, .999))
+    fine = register_segments(source, target, max_distance, device, init=coarse.transformation)
+    return dict(fine, coarse_fitness=float(coarse.fitness))
 
 
 def identity_edge(source, target, max_distance, device):
