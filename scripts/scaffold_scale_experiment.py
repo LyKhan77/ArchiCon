@@ -53,11 +53,13 @@ def experiment(data):
     gap1 = [pair_agreement(depth[i], depth[i + 1], K[i], K[i + 1], w2c[i], w2c[i + 1])['pixels']
             for i in range(len(depth) - 1)]
     min_pixels = max(1, int(np.median(gap1) / 2))  # half of the job's own typical neighbour overlap
+    revisit_pixels = [pair_agreement(depth[i], depth[j], K[i], K[j], w2c[i], w2c[j])['pixels'] for i, j in pairs]
+    revisit_min_pixels = max(1, int(np.median(revisit_pixels) / 2)) if pairs else min_pixels  # same rule, own class
     before = measure(depth, K, w2c, pairs)
-    scales, solve = normalise_scales(depth, K, w2c, pairs, min_pixels)
+    scales, solve = normalise_scales(depth, K, w2c, pairs, min_pixels, revisit_min_pixels)
     after = measure(depth * scales[:, None, None], K, w2c, pairs)
     ids = data['frame_ids']
-    return dict(frames=len(depth), min_pixels=min_pixels,
+    return dict(frames=len(depth), min_pixels=min_pixels, revisit_min_pixels=revisit_min_pixels,
                 revisit_pairs=dict(count=len(pairs), frame_ids=[[ids[i], ids[j]] for i, j in pairs]),
                 reference_gap1_within_5pct=before['sequence'].get('gap1', {}).get('within_5pct'),
                 before=before, after=after, solve=solve,

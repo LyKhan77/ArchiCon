@@ -55,15 +55,22 @@ def solve_log_scales(n, constraints):
     return x, dict(used=len(keep), rejected=len(rows) - len(keep), residual_mad=mad)
 
 
-def normalise_scales(depth, K, w2c, revisit_pairs, min_pixels):
-    """Scales from neighbour pairs (i, i+1), (i, i+2) and revisit pairs; two passes (solve, re-measure, refine)."""
+def normalise_scales(depth, K, w2c, revisit_pairs, min_pixels, revisit_min_pixels=None):
+    """Scales from neighbour pairs (i, i+1), (i, i+2) and revisit pairs; two passes (solve, re-measure, refine).
+
+    Revisits overlap less than neighbours, so they take their own minimum (revisit_min_pixels; defaults to
+    min_pixels). A shared minimum drops every revisit and lets the neighbour chain drift.
+    """
     depth = np.asarray(depth, float); n = len(depth)
-    pairs = sorted({(i, i + g) for g in (1, 2) for i in range(n - g)} | {tuple(p) for p in revisit_pairs})
+    neighbours = sorted({(i, i + g) for g in (1, 2) for i in range(n - g)})
+    revisits = sorted({tuple(p) for p in revisit_pairs} - set(neighbours))
+    revisit_min = min_pixels if revisit_min_pixels is None else revisit_min_pixels
     total = np.zeros(n); passes = []
     for _ in range(2):
         scaled = depth * np.exp(total)[:, None, None]
-        rows = pair_constraints(scaled, K, w2c, pairs, min_pixels)
-        x, report = solve_log_scales(n, rows)
+        near = pair_constraints(scaled, K, w2c, neighbours, min_pixels)
+        far = pair_constraints(scaled, K, w2c, revisits, revisit_min)
+        x, report = solve_log_scales(n, near + far)
         total += x
-        passes.append(dict(report, constraints=len(rows)))
-    return np.exp(total), dict(pairs=len(pairs), revisit_pairs=len(revisit_pairs), passes=passes)
+        passes.append(dict(report, constraints=len(near) + len(far), revisit_constraints=len(far)))
+    return np.exp(total), dict(pairs=len(neighbours) + len(revisits), revisit_pairs=len(revisits), passes=passes)

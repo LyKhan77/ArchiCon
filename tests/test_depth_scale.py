@@ -61,6 +61,15 @@ class ConstraintTests(unittest.TestCase):
         self.assertGreater(after, .95)
         self.assertGreater(after, before)
 
+    def test_revisit_pairs_use_their_own_overlap_threshold(self):
+        # Revisits overlap less than neighbours; their minimum comes from their own overlap, not the neighbours'.
+        depth, K, w2c = plane_frames(list(np.linspace(0, 6, 13)) + list(np.linspace(6, 0, 13)[1:]))
+        pairs = find_revisits(K, w2c, np.full(len(depth), 4.0))
+        _, strict = normalise_scales(depth, K, w2c, pairs, min_pixels=10, revisit_min_pixels=10 ** 6)
+        _, own = normalise_scales(depth, K, w2c, pairs, min_pixels=10, revisit_min_pixels=10)
+        self.assertEqual(strict['passes'][0]['revisit_constraints'], 0)
+        self.assertEqual(own['passes'][0]['revisit_constraints'], len(pairs))
+
 
 if __name__ == '__main__':
     unittest.main()
