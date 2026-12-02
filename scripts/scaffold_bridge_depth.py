@@ -120,7 +120,7 @@ def plan_bridges(job, phase2, predictions, manifest):
         carried[f] = dict(anchor=anchor, c2w=bridge_pose(lingbot[f], lingbot[anchor], placed[anchor]['c2w'], scale))
     windows = bridge_windows([times[f] for f in bridges], [times[f] for f in placed_ids])
     return dict(root=root, bridges=bridges, placed=placed, placed_ids=placed_ids, carried=carried, times=times,
-                rows={r['frame_id']: r for r in rows}, scale=scale,
+                rows={r['frame_id']: r for r in rows}, scale=scale, similarity=S, lingbot=lingbot,
                 windows=[([bridges[i] for i in b], [placed_ids[i] for i in p]) for b, p in windows])
 
 

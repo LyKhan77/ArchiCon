@@ -1,0 +1,51 @@
+import importlib.util
+from pathlib import Path
+import unittest
+
+import numpy as np
+
+
+def load_script():
+    spec = importlib.util.spec_from_file_location(
+        'scaffold_fuse', Path(__file__).resolve().parents[1] / 'scripts/scaffold_fuse.py')
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    return module
+
+
+def at(x):
+    P = np.eye(4); P[0, 3] = x
+    return P
+
+
+class FuseHelperTests(unittest.TestCase):
+    def test_point_quality_prefers_confident_consistent_close_points(self):
+        q = load_script().point_quality
+        base = q(np.array([2.]), np.array([1.]), .5, 1., 2.)
+        self.assertAlmostEqual(q(np.array([2.]), np.array([2.]), .5, 1., 2.)[0], 2 * base[0])
+        self.assertAlmostEqual(q(np.array([2.]), np.array([1.]), 1., 1., 2.)[0], 2 * base[0])
+        self.assertAlmostEqual(q(np.array([1.]), np.array([1.]), .5, 1., 2.)[0], 2 * base[0])
+
+    def test_all_cameras_list_each_frame_once_preferring_root(self):
+        K = [[100, 0, 50], [0, 100, 80], [0, 0, 1]]
+        placed = [dict(frame_id='f1', component='component_001', c2w=at(9), K=K, image_size=[100, 160], timestamp_seconds=1.),
+                  dict(frame_id='f1', component='main', c2w=at(1), K=K, image_size=[100, 160], timestamp_seconds=1.),
+                  dict(frame_id='f2', component='component_001', c2w=at(2), K=K, image_size=[100, 160], timestamp_seconds=2.)]
+        lingbot = dict(f1=at(-1), f2=at(-2), f3=at(3))
+        records = load_script().all_cameras(lingbot, placed, 'main', np.eye(3), [10, 20], dict(f1=1., f2=2., f3=3.), set())
+        self.assertEqual([r['frame_id'] for r in records], ['f1', 'f2', 'f3'])
+        self.assertEqual(np.asarray(records[0]['c2w'])[0, 3], 1)
+        self.assertEqual(records[2]['source'], 'lingbot')
+        np.testing.assert_allclose(records[2]['K'], np.eye(3))
+        self.assertEqual(records[2]['image_size'], [10, 20])
+
+    def test_rejected_bridge_keeps_camera_but_no_geometry(self):
+        script = load_script()
+        reference = [dict(fitness=.6, inlier_rmse=.03), dict(fitness=.6, inlier_rmse=.03)]
+        self.assertFalse(script.bridge_accepted(dict(fitness=.1, inlier_rmse=.03), reference))
+        self.assertTrue(script.bridge_accepted(dict(fitness=.5, inlier_rmse=.03), reference))
+        records = script.all_cameras(dict(f4=at(4)), [], 'main', np.eye(3), [10, 20], dict(f4=4.), {'f4'})
+        self.assertEqual(records[0]['source'], 'bridge')
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+"""LingBot scaffold Phase 3: ownership fusion of the placed visit segments plus gated bridge frames.
+
+Reads the Phase 2 poses, each component's S05 depth and S06 coverage masks, and the bridge DA3 depth. Integrates two
+GPU TSDF meshes with the root S06 parameters: `owned` (one owner per cell, bridges only into unowned cells) and
+`control` (coverage masks only). Writes a tour component in the S06G product format and a report to
+outputs/experiments/lingbot-scaffold/JOB/phase3-NNN/. Run on the server with .venv-geometry/bin/python.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import resource
+import sys
+import time
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'src')); sys.path.insert(0, str(ROOT / 'scripts'))
+
+SAMPLE_STRIDE = 4      # ownership samples every 4th pixel, as the Phase 2 clouds
+MODEL_NEIGHBOURS = 8   # placed frames nearest in time that form a bridge's model (S06 multiview_neighbors)
+
+
+def point_quality(depth, conf, consistency, median_conf, median_depth):
+    """Confident, consistent and close points own an area: (conf / median) x consistency x (median depth / depth)."""
+    return (np.asarray(conf, float) / median_conf) * consistency * (median_depth / np.asarray(depth, float))
+
+
+def all_cameras(lingbot, placed, root, bridge_K, bridge_size, times, bridges):
+    """One camera per LingBot frame, by time: the placed pose (root copy first, then the larger component), else the
+    LingBot pose in the root world with the root intrinsics. `lingbot` holds root-world c2w for every LingBot frame."""
+    counts = {}
+    for row in placed:
+        counts[row['component']] = counts.get(row['component'], 0) + 1
+    best = {}
+    for row in placed:
+        rank = (row['component'] == root, counts[row['component']])
+        if row['frame_id'] not in best or rank > best[row['frame_id']][0]:
+            best[row['frame_id']] = (rank, row)
+    records = []
+    for frame_id in sorted(set(lingbot) | set(best), key=lambda f: (times[f], f)):
+        if frame_id in best:
+            row = dict(best[frame_id][1]); row['source'] = 'placed'
+        else:
+            row = dict(frame_id=frame_id, timestamp_seconds=times[frame_id], K=np.asarray(bridge_K).tolist(),
+                       image_size=list(bridge_size), source='bridge' if frame_id in bridges else 'lingbot')
+            row['c2w'] = lingbot[frame_id]
+        row['c2w'] = np.asarray(row['c2w'], float).tolist()
+        records.append(row)
+    return records
+
+
+def bridge_accepted(result, reference):
+    from room_reconstruction.dense_refine import select_loop_edges
+    return bool(select_loop_edges([result], reference))
+
+
+def sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def full(E):
+    out = np.eye(4); out[:3] = np.asarray(E, float)[:3]
+    return out
+
+
+def world_points(depth, K, w2c, mask):
+    v, u = np.nonzero(mask)
+    z = depth[v, u]
+    camera = np.linalg.inv(np.asarray(K, float)) @ np.stack([u, v, np.ones(len(u))]) * z
+    c2w = np.linalg.inv(full(w2c))
+    return (c2w[:3, :3] @ camera + c2w[:3, 3:4]).T
+
+
+def passed_run(stages, name):
+    from room_reconstruction.pipeline_layout import resolve_run_dir
+    return resolve_run_dir(ROOT, [a for a in stages[name] if a['status'] == 'passed'][-1]['run_id'])
+
+
+class Frames:
+    """Phase 2 rows with their S05 depth (scaled into the root world), S06 coverage mask and refined pose."""
+
+    def __init__(self, job_directory, poses):
+        stages = json.loads((job_directory / 'stages.json').read_text())
+        self.ids = [str(x) for x in poses['frame_ids']]
+        self.components = [str(x) for x in poses['component']]
+        self.segments, self.scale, self.w2c = poses['segment'], poses['depth_scale'], poses['w2c_refined']
+        self.depth_runs, self.surface_runs, self.files = {}, {}, {}
+        for cid in sorted(set(self.components)):
+            depth_run = passed_run(stages, 'S05_depth_' + cid)
+            self.depth_runs[cid], self.surface_runs[cid] = depth_run, passed_run(stages, 'S06_surface_' + cid)
+            for artifact in json.loads((depth_run / 'report.json').read_text())['artifacts']:
+                self.files[(cid, artifact.get('frame_id') or Path(artifact['file']).stem)] = depth_run / artifact['file']
+
+    def __len__(self):
+        return len(self.ids)
+
+    def load(self, k):
+        cid, fid = self.components[k], self.ids[k]
+        with np.load(self.files[(cid, fid)]) as z:
+            frame = dict(depth=z['depth'].astype(np.float32) * np.float32(self.scale[k]), conf=z['conf'],
+                         processed_rgb=z['processed_rgb'], K=z['K'], w2c=full(self.w2c[k]))
+        with np.load(self.surface_runs[cid] / 'filtered' / f'{fid}.npz') as z:
+            frame['coverage'] = z['coverage_mask']
+        return frame
+
+
+def consistency(frames):
+    """Per-row within-5% agreement with the nearest-in-time row of the same component, and the job's gap-1 error."""
+    from room_reconstruction.depth_consistency import pair_agreement
+    within, errors = np.full(len(frames), np.nan), []
+    for cid in sorted(set(frames.components)):
+        rows = [k for k in range(len(frames)) if frames.components[k] == cid]  # Phase 2 rows are sorted by time
+        loaded = {}
+        for a, b in zip(rows[:-1], rows[1:]):
+            for k in (a, b):
+                loaded.setdefault(k, frames.load(k))
+            fa, fb = loaded[a], loaded[b]
+            result = pair_agreement(fa['depth'], fb['depth'], fa['K'], fb['K'], fa['w2c'], fb['w2c'])
+            if result['within_5pct'] is not None:
+                within[a] = result['within_5pct']
+                within[b] = result['within_5pct'] if np.isnan(within[b]) else within[b]
+                errors.append(result['median_abs_rel'])
+            loaded.pop(a)
+    median = float(np.nanmedian(within))
+    return np.where(np.isnan(within), median, within), float(np.median(errors))
+
+
+def ownership(frames, within, cell, gap1_error):
+    from room_reconstruction.ownership import assign_owners, cell_index, shared_cells
+    points, segments, depths, confs, rows = [], [], [], [], []
+    for k in range(len(frames)):
+        frame = frames.load(k)
+        mask = np.zeros_like(frame['coverage']); mask[::SAMPLE_STRIDE, ::SAMPLE_STRIDE] = True
+        mask &= frame['coverage'] & np.isfinite(frame['depth']) & (frame['depth'] > 0)
+        points.append(world_points(frame['depth'], frame['K'], frame['w2c'], mask))
+        depths.append(frame['depth'][mask]); confs.append(frame['conf'][mask])
+        segments.append(np.full(mask.sum(), frames.segments[k])); rows.append(np.full(mask.sum(), k))
+    points, segments, depths, confs, rows = map(np.concatenate, (points, segments, depths, confs, rows))
+    median_depth, median_conf = float(np.median(depths)), float(np.median(confs))
+    quality = point_quality(depths, confs, within[rows], median_conf, median_depth)
+    cells = cell_index(points, cell)
+    owners = assign_owners(cells, segments, quality)
+    tolerance = gap1_error * median_depth
+    shared = shared_cells(points, cells, segments, owners, tolerance)
+    per_segment = {}
+    for owner in owners.values():
+        per_segment[int(owner)] = per_segment.get(int(owner), 0) + 1
+    return owners, shared, dict(cell=cell, tolerance=tolerance, samples=len(points), cells=len(owners),
+                                shared_pairs=len(shared), cells_per_owner=per_segment, median_depth=median_depth)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--job', required=True)
+    parser.add_argument('--phase2', required=True, type=Path)
+    parser.add_argument('--bridges', required=True, help='bridge-NNN run dir, or none')
+    parser.add_argument('--predictions', required=True, type=Path)
+    parser.add_argument('--manifest', required=True, type=Path)
+    args = parser.parse_args(argv)
+    started = time.monotonic()
+    from room_reconstruction.pipeline_layout import job_dir
+    from room_reconstruction.pipeline_state import FileLock
+    from room_reconstruction.provenance import load_yaml
+    directory = job_dir(ROOT, args.job); job = json.loads((directory / 'job.json').read_text())
+    uuid = str(load_yaml(ROOT / job['machine_config']).get('compute', {}).get('gpu_selector', ''))
+    if not uuid.startswith('GPU-'):
+        raise ValueError('Machine profile needs an explicit GPU UUID selector')
+    os.environ['CUDA_VISIBLE_DEVICES'] = uuid  # before Open3D loads
+    from scaffold_bridge_depth import next_run_dir, plan_bridges
+    phase2 = ROOT / args.phase2
+    poses, phase2_report = np.load(phase2 / 'poses.npz'), json.loads((phase2 / 'report.json').read_text())
+    max_distance, voxel = phase2_report['edges']['max_distance'], phase2_report['edges']['voxel']
+    root = phase2_report['placement']['root']
+    frames = Frames(directory, poses)
+    stages = json.loads((directory / 'stages.json').read_text())
+    parameters = json.loads((passed_run(stages, 'S06_surface_' + root) / 'parameters.json').read_text())['parameters']
+    tsdf = {key: parameters[key] for key in ('voxel_length', 'sdf_trunc', 'depth_trunc')}
+    within, gap1_error = consistency(frames)
+    owners, shared, owned_report = ownership(frames, within, 2 * tsdf['sdf_trunc'], gap1_error)
+    from room_reconstruction.ownership import allowed
+    plan = plan_bridges(args.job, phase2, ROOT / args.predictions, ROOT / args.manifest)
+    out = next_run_dir(ROOT / 'outputs/experiments/lingbot-scaffold' / args.job, 'phase3')
+    times = np.array([plan['times'][f] for f in frames.ids])
+    import open3d as o3d
+    from room_reconstruction.dense_refine import frames_cloud, identity_edge, register_segments
+    from room_reconstruction.meshing import integrate_mesh_gpu
+    from room_reconstruction.surface_stacking import stacking_fraction
+    with FileLock(ROOT / 'outputs/.locks' / f'{uuid}.lock'):
+        device = 'CUDA:0' if o3d.core.cuda.is_available() else 'CPU:0'
+        bridges, bridge_rows = {}, []
+        bridge_dir = None if args.bridges == 'none' else ROOT / args.bridges
+        for artifact in (json.loads((bridge_dir / 'report.json').read_text())['artifacts'] if bridge_dir else []):
+            fid = artifact['frame_id']
+            with np.load(bridge_dir / artifact['file']) as z:
+                bridge = dict(depth=z['depth'], conf=z['conf'], processed_rgb=z['processed_rgb'], K=z['K'], w2c=full(z['w2c']))
+            near = np.argsort(np.abs(times - plan['times'][fid]), kind='stable')[:MODEL_NEIGHBOURS]
+            loaded = {k: frames.load(k) for k in near}
+            def cloud(keys):
+                return frames_cloud(np.stack([loaded[k]['depth'] for k in keys]), np.stack([loaded[k]['K'] for k in keys]),
+                                    np.stack([loaded[k]['w2c'] for k in keys]), voxel, device)
+            reference = [identity_edge(cloud([k]), cloud([j for j in near if j != k]), max_distance, device) for k in near[:2]]
+            result = register_segments(frames_cloud(bridge['depth'][None], bridge['K'][None], bridge['w2c'][None], voxel, device),
+                                       cloud(list(near)), max_distance, device)
+            accepted = bridge_accepted(result, reference)
+            bridge_rows.append(dict(frame_id=fid, accepted=accepted, fitness=round(result['fitness'], 3),
+                                    rmse=round(result['inlier_rmse'], 4),
+                                    reference_fitness=[round(r['fitness'], 3) for r in reference]))
+            if accepted:
+                bridge['w2c'] = bridge['w2c'] @ np.linalg.inv(result['transform'])
+            bridges[fid] = (accepted, bridge)
+        masked = {}
+        def owned_frames():
+            for k in range(len(frames)):
+                frame = frames.load(k)
+                keep = frame['coverage'] & np.isfinite(frame['depth']) & (frame['depth'] > 0)
+                ok = allowed(world_points(frame['depth'], frame['K'], frame['w2c'], keep), int(frames.segments[k]),
+                             owned_report['cell'], owners, shared)
+                mask = keep.copy(); mask[keep] = ok
+                masked.setdefault(int(frames.segments[k]), [0, 0])
+                masked[int(frames.segments[k])][0] += int(keep.sum()); masked[int(frames.segments[k])][1] += int(keep.sum() - ok.sum())
+                yield frame, mask
+            for fid, (accepted, bridge) in bridges.items():
+                if not accepted:
+                    continue
+                keep = np.isfinite(bridge['depth']) & (bridge['depth'] > 0) & (bridge['depth'] < tsdf['depth_trunc'])
+                mask = keep.copy()
+                mask[keep] = allowed(world_points(bridge['depth'], bridge['K'], bridge['w2c'], keep), -1,
+                                     owned_report['cell'], owners, shared, unowned_only=True)
+                next(row for row in bridge_rows if row['frame_id'] == fid)['integrated_pixels'] = int(mask.sum())
+                yield bridge, mask
+        def control_frames():
+            for k in range(len(frames)):
+                frame = frames.load(k)
+                yield frame, frame['coverage']
+        meshes = dict(owned=integrate_mesh_gpu(owned_frames(), device=device, **tsdf),
+                      control=integrate_mesh_gpu(control_frames(), device=device, **tsdf))
+    cameras = []
+    for k in range(len(frames)):
+        with np.load(frames.files[(frames.components[k], frames.ids[k])]) as z:
+            shape, K = z['depth'].shape, z['K']
+        cameras.append(dict(K=K, c2w=np.linalg.inv(full(frames.w2c[k])), size=(shape[1], shape[0])))
+    mesh_report = {}
+    for name, mesh in meshes.items():
+        vertices, triangles = np.asarray(mesh.vertices), np.asarray(mesh.triangles)
+        mesh_report[name] = dict(vertices=len(vertices), triangles=len(triangles),
+                                 mean_rgb=np.asarray(mesh.vertex_colors).mean(0).round(4).tolist(),
+                                 stacking=stacking_fraction(vertices, triangles, cameras, max_distance))
+    # Tour component in the S06G product format: GLB in the root viewer axes, root-world cameras, render manifest.
+    import trimesh
+    from room_reconstruction.mesh_audit import double_sided_glb
+    bundle = json.loads((directory / 'bundle.json').read_text())
+    rows = {row['id']: row for row in bundle['components']}
+    display = np.asarray(json.loads((ROOT / rows[root]['render_manifest']).read_text())['world_to_viewer'], float)
+    owned = meshes['owned']
+    if not o3d.io.write_triangle_mesh(str(out / 'scaffold.ply'), owned, write_vertex_colors=True):
+        raise ValueError('PLY export failed')
+    vertices = np.asarray(owned.vertices) @ display[:3, :3].T + display[:3, 3]
+    surface = trimesh.Trimesh(vertices=vertices, faces=np.asarray(owned.triangles),
+                              vertex_colors=np.rint(np.asarray(owned.vertex_colors) * 255).astype(np.uint8), process=False)
+    with (out / 'scaffold.glb').open('xb') as stream:
+        stream.write(double_sided_glb(surface.export(file_type='glb')))
+    S = plan['similarity']; to_root = np.linalg.inv(S); unit = to_root[:3, :3] / np.cbrt(np.linalg.det(to_root[:3, :3]))
+    lingbot = {}
+    for fid, L in plan['lingbot'].items():
+        pose = np.eye(4); pose[:3, :3] = unit @ L[:3, :3]; pose[:3, 3] = to_root[:3, :3] @ L[:3, 3] + to_root[:3, 3]
+        lingbot[fid] = pose
+    for fid, (accepted, bridge) in bridges.items():
+        lingbot[fid] = np.linalg.inv(bridge['w2c'])
+    tables = {}
+    placed = []
+    for k in range(len(frames)):
+        cid = frames.components[k]
+        if cid not in tables:
+            meta = json.loads((ROOT / rows[cid]['cameras']).read_text())
+            tables[cid] = {r['frame_id']: r for r in meta['frames']}
+        placed.append(dict(tables[cid][frames.ids[k]], component=cid, c2w=np.linalg.inv(full(frames.w2c[k]))))
+    root_table = next(iter(tables[root].values()))
+    records = all_cameras(lingbot, placed, root, root_table['K'], root_table['image_size'], plan['times'], set(bridges))
+    (out / 'undistorted').mkdir()
+    camera_file = out / 'undistorted/cameras.json'
+    camera_file.write_text(json.dumps(dict(schema_version=1, pose_convention='OpenCV c2w; +x right, +y down, +z forward',
+                                           world=f'Relative root camera world: {root}', frames=records)))
+    inputs = {str(p.relative_to(ROOT)): sha256(p) for p in [phase2 / 'poses.npz', phase2 / 'report.json',
+                                                            ROOT / args.predictions, ROOT / args.manifest]
+              + ([bridge_dir / 'report.json'] if bridge_dir else [])}
+    (out / 'render-manifest.json').write_text(json.dumps(dict(
+        stage='scaffold_fusion', world_to_viewer=display.tolist(),
+        input_and_source_hashes={str(camera_file.relative_to(ROOT)): sha256(camera_file)}, upstream_hashes=inputs,
+        artifacts=[dict(file='scaffold.glb', sha256=sha256(out / 'scaffold.glb'))])))
+    accepted_components = phase2_report['placement']['accepted']
+    component = dict(id='scaffold', name='Scaffold LingBot · satu world', source_component_ids=accepted_components,
+                     **{key: str((out / name).relative_to(ROOT)) for key, name in
+                        [('mesh', 'scaffold.glb'), ('cameras', 'undistorted/cameras.json'),
+                         ('render_manifest', 'render-manifest.json')]})
+    (out / 'component.json').write_text(json.dumps(component, indent=1))
+    baseline = {}
+    for cid in accepted_components:
+        surface_report = json.loads((frames.surface_runs[cid] / 'report.json').read_text())
+        baseline[cid] = surface_report['meshes']['coverage'].get('triangle_count')
+    root_mesh = o3d.io.read_triangle_mesh(str(frames.surface_runs[root] / 'coverage.ply'))
+    report = dict(stage='scaffold_fusion', job=args.job, root=root, inputs=inputs, tsdf=tsdf, gap1_median_abs_rel=gap1_error,
+                  ownership=dict(owned_report, masked_pixels_per_segment={str(k): dict(kept_candidates=v[0], masked=v[1],
+                                                                                        fraction=round(v[1] / max(v[0], 1), 4))
+                                                                          for k, v in sorted(masked.items())}),
+                  bridges=bridge_rows, bridges_accepted=sum(r['accepted'] for r in bridge_rows), meshes=mesh_report,
+                  stacking_limit=max_distance, baseline_coverage_triangles=baseline,
+                  baseline_root_mean_rgb=np.asarray(root_mesh.vertex_colors).mean(0).round(4).tolist(),
+                  cameras=dict(total=len(records), **{s: sum(r['source'] == s for r in records) for s in ('placed', 'bridge', 'lingbot')}),
+                  device=device, elapsed_seconds=round(time.monotonic() - started, 1),
+                  peak_rss_gib=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 ** 2, 2))
+    (out / 'report.json').write_text(json.dumps(report, indent=1, default=float))
+    print(out.relative_to(ROOT))
+
+
+if __name__ == '__main__':
+    main()
