@@ -83,6 +83,12 @@ class DenseRefineTests(unittest.TestCase):
         self.assertGreater(moved['inlier_rmse'], same['inlier_rmse'])
         self.assertEqual(np.asarray(moved['information']).shape, (6, 6))
 
+    def test_edge_without_correspondences_scores_zero(self):
+        from room_reconstruction.dense_refine import identity_edge
+        result = identity_edge(self.cloud(corner_scene() + 50), self.cloud(corner_scene()), max_distance=.15, device=self.device)
+        self.assertEqual(result['fitness'], 0)
+        np.testing.assert_allclose(result['information'], np.zeros((6, 6)))
+
     def test_unconnected_segment_keeps_identity(self):
         from room_reconstruction.dense_refine import optimise_segments
         info = np.eye(6) * 1000; shift = np.eye(4); shift[0, 3] = .1

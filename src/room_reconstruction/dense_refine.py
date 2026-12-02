@@ -56,6 +56,8 @@ def _score(source, target, distance, transform):
     reg = o3d.t.pipelines.registration
     T = o3d.core.Tensor(np.asarray(transform, float), o3d.core.float64)
     result = reg.evaluate_registration(source, target, distance, T)
+    if float(result.fitness) == 0:  # Open3D raises on an information matrix without correspondences
+        return dict(fitness=0.0, inlier_rmse=0.0, information=np.zeros((6, 6)))
     return dict(fitness=float(result.fitness), inlier_rmse=float(result.inlier_rmse),
                 information=reg.get_information_matrix(source, target, distance, T).cpu().numpy())
 
