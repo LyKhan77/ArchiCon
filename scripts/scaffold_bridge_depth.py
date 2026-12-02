@@ -168,8 +168,7 @@ def main(argv=None):
     K_dist, coefficients = distortion(distorted['camera_model'], distorted['camera_params'])
     K_undist = np.asarray(target['frames'][0]['K'], float); size = tuple(int(v) for v in target['frames'][0]['image_size'])
     maps = cv2.initUndistortRectifyMap(K_dist, coefficients, None, K_undist, size, cv2.CV_32FC1)
-    audit = resolve_run_dir(ROOT, [a for a in json.loads((directory / 'stages.json').read_text())['S02_audit']
-                                   if a['status'] == 'passed'][-1]['run_id'])
+    audit = manifest.parent  # the S02 run that owns the manifest (a job may reuse another job's audit)
     images = {}
     for f in plan['bridges']:
         source = cv2.imread(str(audit / plan['rows'][f]['image_path']), cv2.IMREAD_COLOR)

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""LingBot scaffold Phase 3: numeric comparison of the scaffold tour with baseline2 and v005 (lantai3-pt1-loop2).
+"""LingBot scaffold Phase 3: numeric comparison of the scaffold tour with delivered tours (default: the same job).
 
-Per tour component: stacking fraction (ray-cast doubled front-facing surfaces, limit = the job's Phase 2 ICP reach),
-triangles, mean vertex RGB; per tour: top-down map coverage and median grey; per job: revisit and gap-1 agreement
-from its Phase 2 report. Writes phase3-NNN/compare-NNN.json. Run on the server with .venv-geometry/bin/python.
+Per tour component: stacking fraction (ray-cast doubled front-facing surfaces), triangles and mean vertex RGB; per
+tour: top-down map coverage and median grey; scaffold: revisit and gap-1 agreement from its Phase 2 report. One
+stacking limit (the scaffold's Phase 2 reach) for every mesh. Writes phase3-NNN/compare-NNN.json.
+Run on the server with .venv-geometry/bin/python.
 """
 import argparse
 import json
@@ -16,7 +17,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src')); sys.path.insert(0, str(ROOT / 'scripts'))
 
 RAYS_ACROSS = 52   # rays per image row, about the processed DA3 grid at stride 8 (420 / 8)
-PHASE2 = {'lantai3-pt1-baseline2': ('phase2-005', 'after'), 'lantai3-pt1-loop2': ('phase2-006', 'before')}
 
 
 def component_numbers(row, limit):
@@ -53,13 +53,8 @@ def topdown_numbers(tour):
     return result
 
 
-def job_numbers(job, rows, tour):
-    run, side = PHASE2[job]
-    report = json.loads((ROOT / 'outputs/experiments/lingbot-scaffold' / job / run / 'report.json').read_text())
-    limit = report['edges']['max_distance']
-    return dict(worlds=len(rows), stacking_limit=limit, phase2_run=run,
-                revisit_within_5pct=report[side]['revisit']['within_5pct'],
-                gap1_within_5pct=report[side]['sequence']['gap1'],
+def job_numbers(rows, tour, limit):
+    return dict(worlds=len(rows), stacking_limit=limit,
                 components=[component_numbers(row, limit) for row in rows], topdown=topdown_numbers(tour))
 
 
@@ -68,19 +63,23 @@ def main(argv=None):
     parser.add_argument('--job', required=True)
     parser.add_argument('--phase3', required=True, type=Path)
     parser.add_argument('--tour', required=True, type=Path)
+    parser.add_argument('--references', nargs='*', help='jobs whose delivered tours to compare (default: --job)')
     args = parser.parse_args(argv)
     from room_reconstruction.pipeline_layout import job_dir, resolve_run_dir
-    from scaffold_bridge_depth import next_run_dir
     phase3, tour = ROOT / args.phase3, ROOT / args.tour
+    fusion = json.loads((phase3 / 'report.json').read_text())
+    limit = fusion['stacking_limit']  # one limit for every mesh, so stacking compares like for like
+    phase2 = json.loads((ROOT / next(k for k in fusion['inputs'] if '/phase2-' in k and k.endswith('report.json'))).read_text())
     config = json.loads((tour / 'tour-config.json').read_text())
-    result = dict(scaffold=job_numbers(args.job, config['components'], tour))
-    for job in ('lantai3-pt1-baseline2', 'lantai3-pt1-loop2'):
+    result = dict(scaffold=dict(job_numbers(config['components'], tour, limit),
+                                revisit_within_5pct=phase2['after']['revisit']['within_5pct'],
+                                gap1=phase2['after']['sequence']['gap1']))
+    for job in args.references or [args.job]:
         bundle = json.loads((job_dir(ROOT, job) / 'bundle.json').read_text())
-        rows = list(bundle['components'])
+        result[job] = job_numbers(list(bundle['components']), resolve_run_dir(ROOT, bundle['tour_run']), limit)
         architecture = (bundle.get('global_architecture') or {}).get('component')
-        result[job] = job_numbers(job, rows, resolve_run_dir(ROOT, bundle['tour_run']))
         if architecture:
-            result[job]['global_architecture'] = component_numbers(architecture, result[job]['stacking_limit'])
+            result[job]['global_architecture'] = component_numbers(architecture, limit)
     numbers = [int(p.stem.split('-')[1]) for p in phase3.glob('compare-[0-9][0-9][0-9].json')]
     out = phase3 / f'compare-{max(numbers, default=0) + 1:03d}.json'
     with out.open('x') as stream:
