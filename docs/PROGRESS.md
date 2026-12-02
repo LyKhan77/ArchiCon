@@ -1,5 +1,63 @@
 # Progres eksekusi — 26 Oktober 2026
 
+## LingBot scaffold Phase 3: ownership fusion, bridge frames and the tour — 2 December 2026
+
+**Question.** Does one owner per area give one world without stacked surfaces, at baseline2 detail, with a tour along the full LingBot path?
+
+**Method.** Run on `lantai3-pt1-baseline2` with the Phase 2b poses (`phase2-005`). All outputs are under `outputs/experiments/lingbot-scaffold/lantai3-pt1-baseline2/`.
+- **Ownership** (`ownership.py`):
+  - grid cell = 2 × `sdf_trunc` (0.213);
+  - the owner of a cell is the visit segment with the largest summed point quality: (DA3 conf / median) × the frame's gap-1 agreement × (median depth / depth);
+  - another segment shares a cell only when its median point-to-plane distance to the owner's surface is ≤ gap-1 error × median depth (0.0071).
+- **Bridge frames** (`scaffold_bridge_depth.py`, `bridge-003`):
+  - the 20 LingBot-only frames are undistorted with the root OPENCV model and carried from the nearest placed frame (LingBot→root scale 3.011);
+  - pose-conditioned DA3 runs in 5 windows padded with placed neighbours;
+  - frame-to-model ICP is gated against the job's own frame-to-model overlap.
+- **Fusion** (`scaffold_fuse.py`, `phase3-002`): GPU TSDF with the baseline2 `S06_surface_main` parameters (voxel 0.01329, `sdf_trunc` 0.1063).
+  - `owned`: ownership masks plus accepted bridges in unowned cells;
+  - `control`: S06 coverage masks only.
+- **Stacking** (`surface_stacking.py`): the fraction of camera rays whose first front-facing hit has a second front-facing hit within the job's Phase 2 ICP reach behind it. The back sides of walls do not count.
+- **Tour** (`scaffold_tour.py`): `export_room_tour` with the scaffold component (306 cameras, all LingBot frames) plus the components that failed placement. The viewer divisor adapts to the 100 MB budget.
+
+**Ownership and bridges.**
+- 5.60 M samples fall into 19,305 cells.
+- 5,072 (cell, segment) pairs are proven shared.
+- Each segment loses 5–49% of its pixels to other owners.
+- Bridges: 7 of 20 are accepted (fitness 0.40–0.70 against reference 0.73–0.99). The other 13 are rejected (0.0–0.67), including the three at 101 s that have no overlap at all. Rejected bridges keep their camera on the tour path.
+
+**Comparison** (`compare-001.json`). Stacking limit: 0.184 (baseline2), 0.133 (loop2).
+
+| Mesh | Worlds in tour | Triangles | Mean RGB | Stacking | Top-down coverage / median grey |
+|---|---|---|---|---|---|
+| Phase 3 `owned` (scaffold) | 3 (scaffold + 003 + 004) | 9.83 M | 0.614 / 0.601 / 0.568 | **1.58%** | 0.325 / 156 |
+| Phase 3 `control` (no ownership) | — | 12.15 M | 0.602 / 0.588 / 0.555 | 1.44% | — |
+| baseline2 S06G architecture (main + 003 concatenated) | 5 | 12.66 M | 0.600 / 0.586 / 0.550 | **15.3%** | 0.465 / 159 |
+| baseline2 `main` alone | — | 10.11 M | 0.597 / 0.586 / 0.554 | 1.14% | — |
+| baseline2 `component_001` / `002` | — | 1.71 M / 1.10 M | — | 0.15% / 0.04% | — |
+| loop2 v005 `main` (loop merge) | 1 | 12.88 M | 0.613 / 0.600 / 0.568 | 0.75% | 0.373 / 165 |
+
+- **Revisit and gap 1:** baseline2 after Phase 2b: 65.7% and 96.6%. loop2: 64.3% and 97.8%.
+- **Tour:**
+  - `tour-002.html` is 80.9 MiB (divisor 630.6), with 1.70 M scaffold viewer triangles and 306 cameras;
+  - `tour-001.html` is 46.0 MiB (divisor 450, 0.91 M triangles);
+  - `node --test web/tour/calibration.test.mjs`: 7/7.
+
+**Reading.**
+- **The metric is meaningful.** Concatenating two misaligned worlds (S06G) stacks 15% of rays. A single TSDF stays at 0.75–1.6%, because offsets inside the TSDF truncation are averaged rather than doubled.
+- **Ownership did not lower stacking** (owned 1.58% vs control 1.44%). The stacked-ray count is the same (19,074 vs 19,120), while ownership removed 19% of the vertices. So the remaining ~1.5% is mostly near-surface structure within 18 cm.
+- **Where it concentrates:** segment 11 (`main`, 36 cameras) and segment 0 (the start of `component_001`) stack 4.4% and 4.3%. Every other segment is at 0.5–1.8%. These are candidate revisit places where the offset is close to the 0.21 cell.
+- **Triangles:** owned is below the baseline sum (12.92 M) because duplicate surfaces are removed. The voxel size is the same.
+- **Colours and top-down map:** not dark (median grey 156 vs 159 baseline2 and 165 v005).
+
+**Gate reading.**
+- **Passed:**
+  - one world for the accepted components (279 placed cameras plus 27 path cameras);
+  - colours and top-down map;
+  - HTML ≤ 100 MB;
+  - an order of magnitude less stacking than the delivered baseline2 one-world architecture.
+- **Not passed:** owned stacking is not below control, and it is above v005 and baseline2 `main` alone.
+- **Next:** the user's visual review of `tour-002.html` decides whether the remaining noise matters.
+
 ## LingBot scaffold Phase 2: placement and segment refinement — 2 December 2026
 
 **Question.** Can the LingBot V1 trajectory place every COLMAP component in one world, and can GPU ICP between visit segments plus a pose graph remove the pose offsets at revisits?
