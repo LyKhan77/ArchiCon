@@ -1,0 +1,80 @@
+import unittest
+
+import numpy as np
+
+from room_reconstruction.scaffold import place_components, split_segments, transform_frame, trimmed_similarity
+
+
+def random_sim3(scale=2.0, angle=30.0, shift=(1., -2., .5)):
+    a = np.radians(angle); S = np.eye(4)
+    S[:3, :3] = scale * np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+    S[:3, 3] = shift
+    return S
+
+
+def scene(noise=None, seed=1):
+    """LingBot centres for 90 frames and components seen through known Sim3s, with optional noise per component."""
+    rng = np.random.default_rng(seed); ids = [f'f{i:03d}' for i in range(90)]
+    lingbot = dict(zip(ids, rng.normal(size=(90, 3)) * 5))
+    extent = np.linalg.norm(np.ptp(np.array(list(lingbot.values())), axis=0))
+    sims = dict(main=random_sim3(2, 10), component_001=random_sim3(.5, -40, (3, 0, 0)), component_002=random_sim3(1.5, 70))
+    spans = dict(main=ids[:40], component_001=ids[30:60], component_002=ids[55:])
+    components = {}
+    for cid, keys in spans.items():
+        inverse = np.linalg.inv(sims[cid]); sigma = (noise or {}).get(cid, 0) * extent
+        components[cid] = {k: inverse[:3, :3] @ (lingbot[k] + rng.normal(0, sigma, 3) * (sigma > 0)) + inverse[:3, 3]
+                           for k in keys}
+    return lingbot, components, ids
+
+
+class ScaffoldTests(unittest.TestCase):
+    def test_trimmed_similarity_recovers_transform_with_outliers(self):
+        rng = np.random.default_rng(0); src = rng.normal(size=(50, 3)); S = random_sim3()
+        dst = src @ S[:3, :3].T + S[:3, 3]; dst[:3] += 5.0  # three wrong correspondences
+        fit, inliers, rms = trimmed_similarity(src, dst)
+        np.testing.assert_allclose(fit, S, atol=1e-6)
+        self.assertFalse(inliers[:3].any()); self.assertTrue(inliers[3:].all())
+        self.assertLess(rms, 1e-6)
+
+    def test_place_components_maps_into_root_world(self):
+        lingbot, components, ids = scene()
+        placed = place_components(lingbot, {k: components[k] for k in ('main', 'component_001')})
+        self.assertEqual((placed['root'], sorted(placed['accepted'])), ('main', ['component_001', 'main']))
+        M = placed['to_root']['component_001']; other, root = components['component_001'], components['main']
+        for k in ids[30:40]:  # shared frames land on the root's own centres
+            np.testing.assert_allclose(M[:3, :3] @ other[k] + M[:3, 3], root[k], atol=1e-6)
+        np.testing.assert_allclose(placed['to_root']['main'], np.eye(4), atol=1e-9)
+
+    def test_component_with_large_residual_rejected(self):
+        # Root and component_001 fit LingBot to about 1%; component_002 is 10% off, above 3x the root's residual.
+        lingbot, components, _ = scene(noise=dict(main=.01, component_001=.01, component_002=.10))
+        placed = place_components(lingbot, components)
+        self.assertEqual(placed['rejected'], {'component_002': 'residual'})
+        self.assertEqual(sorted(placed['accepted']), ['component_001', 'main'])
+
+    def test_degenerate_component_rejected_with_reason(self):
+        lingbot, components, ids = scene()
+        two = {k: components['main'][k] for k in ids[:2]}  # two frames: fit_similarity raises
+        placed = place_components(lingbot, {'main': components['main'], 'component_004': two})
+        self.assertIn('component_004', placed['rejected'])
+        self.assertNotIn('component_004', placed['to_root'])
+
+    def test_transform_frame_moves_centre_and_scales(self):
+        w2c = np.eye(4); w2c[:3, 3] = [0, 0, -2]  # camera centre at (0, 0, 2)
+        S = random_sim3()
+        new, scale = transform_frame(w2c, S)
+        c2w = np.linalg.inv(new)
+        np.testing.assert_allclose(c2w[:3, 3], S[:3, :3] @ [0, 0, 2] + S[:3, 3], atol=1e-9)
+        np.testing.assert_allclose(c2w[:3, :3] @ c2w[:3, :3].T, np.eye(3), atol=1e-9)
+        self.assertAlmostEqual(scale, 2.0)
+
+    def test_split_segments_breaks_on_component_and_path(self):
+        centres = np.c_[np.arange(20) * .5, np.zeros(20), np.zeros(20)]
+        labels = np.array(['main'] * 12 + ['component_001'] * 8)
+        segments = split_segments(centres, labels, np.full(20, 1.0))  # a new segment every 2.0 path units
+        self.assertEqual(list(segments[:12]), [0] * 4 + [1] * 4 + [2] * 4)
+        self.assertNotEqual(segments[12], segments[11])
+
+
+if __name__ == '__main__':
+    unittest.main()
