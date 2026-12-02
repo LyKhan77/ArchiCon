@@ -190,3 +190,5 @@ src/room_reconstruction/dense_refine.py
 tests/test_dense_refine.py
 scripts/scaffold_place_refine.py
 tests/test_scaffold_place_refine.py
+src/room_reconstruction/ownership.py
+tests/test_ownership.py
