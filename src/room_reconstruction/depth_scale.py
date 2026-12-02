@@ -41,18 +41,28 @@ def _solve(n, rows):
 
 
 def solve_log_scales(n, constraints):
-    """Weighted least squares, one robust rejection pass (3 x 1.4826 x MAD of residuals), then a final solve."""
+    """Weighted least squares, one robust rejection pass, then a final solve.
+
+    Rejection is per constraint kind (3 x 1.4826 x MAD of that kind's residuals): many tight neighbour rows
+    must not set the limit for revisits, whose genuine residuals carry the chain's accumulated drift.
+    """
     rows = list(constraints)
     x = _solve(n, rows)
     if not rows:
-        return x, dict(used=0, rejected=0, residual_mad=None)
+        return x, dict(used=0, rejected=0, rejected_by_kind={}, residual_mad={})
     residuals = np.array([x[r['i']] - x[r['j']] + r['m'] for r in rows])
-    mad = float(np.median(np.abs(residuals - np.median(residuals))))
-    limit = max(SIGMAS * MAD_TO_SIGMA * mad, NUMERIC_FLOOR)
-    keep = [row for row, residual in zip(rows, residuals) if abs(residual) <= limit]
-    if len(keep) < len(rows):
-        x = _solve(n, keep)
-    return x, dict(used=len(keep), rejected=len(rows) - len(keep), residual_mad=mad)
+    kinds = [r.get('kind', 'all') for r in rows]
+    keep, mads, rejected = np.ones(len(rows), bool), {}, {}
+    for kind in sorted(set(kinds)):
+        member = np.array([k == kind for k in kinds])
+        values = residuals[member]
+        mad = float(np.median(np.abs(values - np.median(values))))
+        limit = max(SIGMAS * MAD_TO_SIGMA * mad, NUMERIC_FLOOR)
+        keep[member] = np.abs(values) <= limit
+        mads[kind], rejected[kind] = mad, int((~keep[member]).sum())
+    if not keep.all():
+        x = _solve(n, [row for row, ok in zip(rows, keep) if ok])
+    return x, dict(used=int(keep.sum()), rejected=int((~keep).sum()), rejected_by_kind=rejected, residual_mad=mads)
 
 
 def normalise_scales(depth, K, w2c, revisit_pairs, min_pixels, revisit_min_pixels=None):
@@ -68,8 +78,8 @@ def normalise_scales(depth, K, w2c, revisit_pairs, min_pixels, revisit_min_pixel
     total = np.zeros(n); passes = []
     for _ in range(2):
         scaled = depth * np.exp(total)[:, None, None]
-        near = pair_constraints(scaled, K, w2c, neighbours, min_pixels)
-        far = pair_constraints(scaled, K, w2c, revisits, revisit_min)
+        near = [dict(row, kind='neighbour') for row in pair_constraints(scaled, K, w2c, neighbours, min_pixels)]
+        far = [dict(row, kind='revisit') for row in pair_constraints(scaled, K, w2c, revisits, revisit_min)]
         x, report = solve_log_scales(n, near + far)
         total += x
         passes.append(dict(report, constraints=len(near) + len(far), revisit_constraints=len(far)))

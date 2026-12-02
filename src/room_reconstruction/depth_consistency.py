@@ -41,7 +41,8 @@ def find_revisits(K, w2c, median_depth):
 
     Thresholds come from the frames themselves: centres within frame i's median depth (it can see the
     same surfaces), path length between them of at least twice that depth (it left and came back), and
-    optical axes within frame i's horizontal field of view. One pair per i: the nearest return.
+    optical axes within frame i's horizontal field of view. One pair per i (its nearest return), then one
+    pair per j (its nearest source), so a standing spot on either visit cannot dominate.
     """
     K = np.asarray(K, float); depth = np.asarray(median_depth, float)
     E = np.asarray(w2c, float)[:, :3]
@@ -55,11 +56,13 @@ def find_revisits(K, w2c, median_depth):
     later = np.triu(np.ones(distance.shape, bool), 1)
     ok = (later & (distance <= depth[:, None]) & (path[None] - path[:, None] >= 2 * depth[:, None])
           & (angle <= fov[:, None]) & np.isfinite(distance))
-    pairs = []
+    best = {}
     for i in np.flatnonzero(ok.any(1)):
         candidates = np.flatnonzero(ok[i])
-        pairs.append((int(i), int(candidates[np.argmin(distance[i, candidates])])))
-    return pairs
+        j = int(candidates[np.argmin(distance[i, candidates])])
+        if j not in best or distance[i, j] < distance[best[j], j]:
+            best[j] = int(i)
+    return sorted((i, j) for j, i in best.items())
 
 
 def sequence_agreement(depth, K, w2c, gaps=(1, 3, 10), step=3, masks=None, stride=4):

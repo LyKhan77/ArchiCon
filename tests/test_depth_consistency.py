@@ -68,6 +68,15 @@ class RevisitTests(unittest.TestCase):
         sources = [i for i, _ in find_revisits(K, w2c, depth)]
         self.assertEqual(len(sources), len(set(sources)))
 
+    def test_one_revisit_per_target_frame(self):
+        # A standing spot on the first visit must not send many sources to one return frame.
+        xs = np.r_[np.zeros(20), np.linspace(0, 10, 21)[1:], np.linspace(10, 0, 21)[1:]]
+        K = np.tile([[40., 0, 31.5], [0, 40., 23.5], [0, 0, 1]], (len(xs), 1, 1))
+        w2c = np.stack([np.c_[np.eye(3), [-x, 0, 0]] for x in xs])
+        targets = [j for _, j in find_revisits(K, w2c, np.full(len(xs), 2.0))]
+        self.assertTrue(targets)
+        self.assertEqual(len(targets), len(set(targets)))
+
 
 if __name__ == '__main__':
     unittest.main()

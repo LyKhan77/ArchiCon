@@ -41,6 +41,30 @@ class SolveTests(unittest.TestCase):
         self.assertEqual(x[5], 0.0)
         self.assertTrue(np.isfinite(x).all())
 
+    def realistic(self, seed=0, n=120):
+        """Chain (i+1, i+2) with 0.4% noise plus genuine revisits with 1% noise, as on loop2."""
+        rng = np.random.default_rng(seed)
+        truth = np.cumsum(rng.normal(0, .003, n)); truth -= truth.mean()
+        rows = [dict(i=i, j=i + g, m=-(truth[i] - truth[i + g]) + rng.normal(0, .004), weight=8000, kind='neighbour')
+                for g in (1, 2) for i in range(n - g)]
+        for i in range(0, 40):
+            j = n - 1 - i
+            rows.append(dict(i=i, j=j, m=-(truth[i] - truth[j]) + rng.normal(0, .01), weight=4000, kind='revisit'))
+        return truth, rows
+
+    def test_genuine_revisits_survive_rejection(self):
+        # One MAD over all rows is set by the many tight neighbour rows and throws out real revisits.
+        _, rows = self.realistic()
+        _, report = solve_log_scales(120, rows)
+        self.assertLessEqual(report['rejected_by_kind'].get('revisit', 0), 2)
+
+    def test_false_revisit_rejected_on_chain_topology(self):
+        truth, rows = self.realistic(seed=1)
+        rows.append(dict(i=10, j=60, m=-(truth[10] - truth[60]) + .2, weight=4000, kind='revisit'))  # wrong place
+        x, report = solve_log_scales(120, rows)
+        self.assertGreaterEqual(report['rejected_by_kind']['revisit'], 1)
+        self.assertLess(np.abs(x - truth).max(), .02)
+
 
 class ConstraintTests(unittest.TestCase):
     def test_low_overlap_pair_gives_no_constraint(self):
