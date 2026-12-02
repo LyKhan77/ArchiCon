@@ -157,7 +157,7 @@ def sample_pixels(mask):
     return np.nonzero(grid & mask)
 
 
-def ownership(frames, within, gap1_error, reach):
+def ownership(frames, within, tolerance, reach):
     """Rank-order ownership over stride-4 samples; returns per-row sample decisions, the kept samples and a report."""
     from scipy.spatial import cKDTree
     from room_reconstruction.ownership import keep_in_rank_order
@@ -172,7 +172,6 @@ def ownership(frames, within, gap1_error, reach):
     points, segments, depths, confs, rows = map(np.concatenate, (points, segments, depths, confs, rows))
     median_depth, median_conf = float(np.median(depths)), float(np.median(confs))
     quality = point_quality(depths, confs, within[rows], median_conf, median_depth)
-    tolerance = gap1_error * median_depth
     kept, rank = keep_in_rank_order(points, segments, quality, reach, tolerance)
     decisions = {k: (pixels[k], kept[rows == k]) for k in range(len(frames))}
     replacement, _ = cKDTree(points[kept]).query(points[~kept]) if (~kept).any() else (np.zeros(0), None)
@@ -225,7 +224,11 @@ def main(argv=None):
     parameters = json.loads((passed_run(stages, 'S06_surface_' + root) / 'parameters.json').read_text())['parameters']
     tsdf = {key: parameters[key] for key in ('voxel_length', 'sdf_trunc', 'depth_trunc')}
     within, gap1_error = consistency(frames)
-    decisions, kept_samples, owned_report = ownership(frames, within, gap1_error, max_distance)
+    # A second layer within the TSDF truncation is averaged into one surface (as in control), so only layers further
+    # off than sdf_trunc, up to the Phase 2 reach, are dropped; a gap-1 tolerance (~7 mm) against ~6 cm DA3 revisit
+    # disagreement turned overlaps into scattered 4x4 fragments (phase3-004).
+    decisions, kept_samples, owned_report = ownership(frames, within, tsdf['sdf_trunc'], max_distance)
+    owned_report['gap1_tolerance'] = gap1_error * owned_report['median_depth']
     from room_reconstruction.ownership import masked_by
     plan = plan_bridges(args.job, phase2, ROOT / args.predictions, ROOT / args.manifest)
     out = next_run_dir(ROOT / 'outputs/experiments/lingbot-scaffold' / args.job, 'phase3')
