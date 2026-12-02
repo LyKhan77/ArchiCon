@@ -100,12 +100,10 @@ def choose_camera(root, job_dir, job, audit, camera, runner, common, config):
         _state(job_dir, 'no_new_links', **binding)
         return camera
     decision_path = job_dir / DECISION_FILE
-    if decision_path.is_file():
-        decision = _json(decision_path)
-        # The decision is bound to the evidence content: a rerun that reproduces the same pair list
-        # (same SHA-256) keeps it; any different evidence needs a new user check.
-        if decision.get('loop_pairs_sha256') != binding['loop_pairs_sha256']:
-            raise ValueError('Loop-check decision belongs to another pairs run')
+    decision = _json(decision_path) if decision_path.is_file() else None
+    # The decision is bound to the evidence content: a rerun that reproduces the same pair list
+    # (same SHA-256) keeps it; different evidence waits for a new user check.
+    if decision and decision.get('loop_pairs_sha256') == binding['loop_pairs_sha256']:
         if decision.get('decision') not in DECISIONS:
             raise ValueError('Loop-check decision must be approved or rejected')
         _state(job_dir, 'decided', decision=decision['decision'], **binding)
@@ -125,9 +123,16 @@ def record_loop_decision(root, job, decision):
     target = directory / DECISION_FILE
     if target.is_file():
         saved = json.loads(target.read_text())
-        if saved.get('decision') == decision:
+        if saved.get('loop_pairs_sha256') != state.get('loop_pairs_sha256') and state.get('status') == 'awaiting':
+            # Decision for older evidence: keep it beside the job, then record the new one.
+            kept = directory / f"loop-check-decision.superseded-{str(saved.get('loop_pairs_sha256', 'unknown'))[:12]}.json"
+            with kept.open('x') as stream:
+                json.dump(saved, stream)
+            target.unlink()
+        elif saved.get('decision') == decision:
             return saved
-        raise ValueError('Keputusan cek loop sudah tersimpan')
+        else:
+            raise ValueError('Keputusan cek loop sudah tersimpan')
     if state.get('status') != 'awaiting':
         raise ValueError('Job tidak sedang menunggu cek loop')
     evidence = directory / 'qa/loop-check/loop-pairs.json'

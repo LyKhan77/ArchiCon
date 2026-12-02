@@ -105,12 +105,17 @@ class ChooseCameraTests(unittest.TestCase):
         self.decide('rejected')
         self.assertEqual(self.choose(), self.camera)
 
-    def test_stale_decision_rejected(self):
+    def test_stale_decision_asks_for_a_new_check(self):
+        # Different pair evidence (e.g. a COLMAP rerun) needs a new user check, not a hard failure.
         with self.assertRaises(AwaitingLoopCheck):
             self.choose()
         self.decide('approved', loop_pairs_sha256='0' * 64)
-        with self.assertRaisesRegex(ValueError, 'another pairs run'):
+        with self.assertRaises(AwaitingLoopCheck):
             self.choose()
+        state = self.state()
+        self.assertEqual(state['status'], 'awaiting')
+        self.assertEqual(state['loop_pairs_sha256'], sha256_file(self.root / 'outputs/pairs/loop-pairs.json'))
+        self.assertNotIn('S05_depth_main', self.stages())
 
     def test_decision_survives_rerun_with_identical_evidence(self):
         with self.assertRaises(AwaitingLoopCheck):
@@ -210,6 +215,14 @@ class DecisionAndControllerTests(unittest.TestCase):
         self.assertEqual(continuity.record_loop_decision(self.root, self.job, 'rejected'), first)
         with self.assertRaisesRegex(ValueError, 'sudah tersimpan'):
             continuity.record_loop_decision(self.root, self.job, 'approved')
+
+    def test_new_evidence_supersedes_stale_decision_and_keeps_it(self):
+        stale = dict(schema_version=1, decision='approved', pairs_run='pairs_A000', loop_pairs_sha256='0' * 64)
+        write(self.directory / continuity.DECISION_FILE, stale)
+        saved = continuity.record_loop_decision(self.root, self.job, 'approved')
+        self.assertEqual((saved['pairs_run'], saved['loop_pairs_sha256']), ('pairs_A001', self.state['loop_pairs_sha256']))
+        kept = self.directory / f'loop-check-decision.superseded-{"0" * 12}.json'
+        self.assertEqual(json.loads(kept.read_text()), stale)
 
     def test_decision_requires_awaiting_state_and_valid_value(self):
         with self.assertRaises(ValueError):

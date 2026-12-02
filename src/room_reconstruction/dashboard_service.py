@@ -320,8 +320,9 @@ class DashboardService:
                 ok=image is not None and image.is_relative_to(base.resolve()) and image.is_file()
                 sides[side]=dict(t=row[side]['t'],image=str(image.relative_to(self.root.resolve())) if ok else None)
             pairs.append(dict(sides,shared=row['shared'],angle_degrees=row['angle_degrees'],distance_steps=row['distance_steps']))
-        return dict(status=state.get('status'),decision=read_json(directory/DECISION_FILE).get('decision'),
-                    pairs=pairs,coverage=evidence.get('coverage'))
+        saved=read_json(directory/DECISION_FILE)  # A decision for older pair evidence does not answer this check.
+        decision=saved.get('decision') if saved.get('loop_pairs_sha256')==state.get('loop_pairs_sha256') else None
+        return dict(status=state.get('status'),decision=decision,pairs=pairs,coverage=evidence.get('coverage'))
 
     def compaction(self,jid):
         """Latest local compaction record summary, or None."""

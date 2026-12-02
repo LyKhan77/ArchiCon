@@ -374,6 +374,12 @@ p.write_text(json.dumps({'execution_status':'completed','review_status':'pending
         self.assertEqual((pair['shared'],pair['angle_degrees'],pair['distance_steps']),(40,12.0,2.5))
         self.assertEqual(self.service.artifact_file('existing',pair['b']['image']).name,'f9.jpg')
 
+    def test_stale_loop_decision_shows_new_check(self):
+        directory=self.loop_job()
+        atomic_json(directory/'loop-check-decision.json',dict(decision='approved',pairs_run='pairs_A000',loop_pairs_sha256='old'))
+        check=self.service.job_view('existing')['loop_check']
+        self.assertEqual((check['status'],check['decision']),('awaiting',None))
+
     def test_job_view_without_loop_check_is_none(self):
         self.job();self.assertIsNone(self.service.job_view('existing')['loop_check'])
 

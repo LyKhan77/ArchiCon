@@ -18,6 +18,8 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 - **S06 logs host RSS per phase.**
 - **`depth_consistency.py`** reports multi-view depth agreement.
 - **Loop-check decisions** bind to the SHA of the pair evidence, so a rerun that reproduces identical evidence keeps the user's decision.
+  - When a rerun produces different pair evidence (for example, COLMAP rerunning after a server Python update), the job waits for a new loop check in the dashboard. It no longer fails. The older decision is kept as `loop-check-decision.superseded-<sha12>.json`.
+- **Fixed: GPU TSDF colours.** One extracted colour slightly above 1.0 rescaled the whole mesh by 1/255, so the v003 and v004 meshes and the top-down maps of `loop2` were nearly black. Colours are now clipped per value.
 
 ### Top-down colour map on the denah — 2026-12-01
 
