@@ -1,5 +1,24 @@
 # Progres eksekusi — 26 Oktober 2026
 
+## Workspace cleanup — 2 December 2026
+
+The user approved deleting old jobs and files, keeping only today's results and their inputs. The concrete list was confirmed before deletion.
+- **Kept jobs:**
+  - `lantai3-pt1-baseline2`, `lantai3-pt1-loop2` (v005 and the LingBot input), `lantai2-pt1` (S02 for e2), `lantai2-pt1-e2`;
+  - `lantai3-videopanjang-v3` for Phase 4, with its reused `lantai3-videopanjang` job and `lantai3-videopanjang_E1_camera_A002` run;
+  - the legacy `lantai2-pt1_E2_camera_A001` run.
+- **Kept experiments:** `experiments/lingbot-scaffold` (except three failed attempts), LingBot `lingbot-pilot-loop2/infer-004` and `lingbot-pilot-lantai2-pt1/infer-003`.
+- **Deleted:**
+  - 8 old jobs and their `end_product` folders;
+  - old legacy camera runs and logs, and the `loopcheck_smoke_*` runs;
+  - the other LingBot pilot runs, maps and tours (paths mentioned in the pilot section below no longer exist);
+  - `outputs/archive` (the 2026-10-16 cold archive);
+  - server copies of the stationary, smoke, workshop and `lantai2_part4` videos;
+  - matching `.run-index` entries.
+- **Freed:** server 31.5 GiB (78.5 GiB free), laptop 4.9 GiB.
+- **Verified:** all 186 runs and products referenced by the kept jobs resolve on the server.
+- The server deletion list is kept in `outputs/.cleanup-2026-12-02.txt`.
+
 ## LingBot scaffold Phase 3: ownership fusion, bridge frames and the tour — 2 December 2026
 
 **Question.** Does one owner per area give one world without stacked surfaces, at baseline2 detail, with a tour along the full LingBot path?
