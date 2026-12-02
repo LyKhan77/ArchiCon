@@ -19,44 +19,54 @@
 - **Stacking** (`surface_stacking.py`): the fraction of camera rays whose first front-facing hit has a second front-facing hit within the job's Phase 2 ICP reach behind it. The back sides of walls do not count.
 - **Tour** (`scaffold_tour.py`): `export_room_tour` with the scaffold component (306 cameras, all LingBot frames) plus the components that failed placement. The viewer divisor adapts to the 100 MB budget.
 
-**Ownership and bridges.**
+**Ownership and bridges (first run, `phase3-002`).**
 - 5.60 M samples fall into 19,305 cells.
 - 5,072 (cell, segment) pairs are proven shared.
 - Each segment loses 5–49% of its pixels to other owners.
 - Bridges: 7 of 20 are accepted (fitness 0.40–0.70 against reference 0.73–0.99). The other 13 are rejected (0.0–0.67), including the three at 101 s that have no overlap at all. Rejected bridges keep their camera on the tour path.
 
-**Comparison** (`compare-001.json`). Stacking limit: 0.184 (baseline2), 0.133 (loop2).
+**First run (`phase3-002`, cell ownership only).**
+- Owned stacking was 1.58% against 1.44% for control, with the same number of stacked rays.
+- The final review found the cause: cell ownership lets an offset layer through wherever it crosses into a cell its owner never sampled, roughly offset ÷ cell of the layer. That is 52–80% for offsets of 0.12–0.18.
 
-| Mesh | Worlds in tour | Triangles | Mean RGB | Stacking | Top-down coverage / median grey |
-|---|---|---|---|---|---|
-| Phase 3 `owned` (scaffold) | 3 (scaffold + 003 + 004) | 9.83 M | 0.614 / 0.601 / 0.568 | **1.58%** | 0.325 / 156 |
-| Phase 3 `control` (no ownership) | — | 12.15 M | 0.602 / 0.588 / 0.555 | 1.44% | — |
-| baseline2 S06G architecture (main + 003 concatenated) | 5 | 12.66 M | 0.600 / 0.586 / 0.550 | **15.3%** | 0.465 / 159 |
-| baseline2 `main` alone | — | 10.11 M | 0.597 / 0.586 / 0.554 | 1.14% | — |
-| baseline2 `component_001` / `002` | — | 1.71 M / 1.10 M | — | 0.15% / 0.04% | — |
-| loop2 v005 `main` (loop merge) | 1 | 12.88 M | 0.613 / 0.600 / 0.568 | 0.75% | 0.373 / 165 |
+**Review fix (`44a781e`), run `phase3-003`.**
+- Each stride-4 sample is also masked when three conditions hold:
+  - another segment's surface lies within the Phase 2 reach (0.184);
+  - its point-to-plane distance exceeds the gap-1 tolerance (0.0071);
+  - that segment's mean quality in its cell is higher.
+- The decision applies per 4×4 pixel block.
+- Bridges claim nothing, so they never cover an owned surface.
+- The bridge gate's reference now uses unique frames (the root copy).
+- 1.85 M of 5.60 M samples are in conflict. Masked pixels per segment: 8–90%.
+- Bridges: 8/20 accepted.
 
+**Comparison** (`phase3-003/compare-001.json`). Stacking limit: 0.184 (baseline2), 0.133 (loop2).
+
+| Mesh | Worlds in tour | Triangles | Mean RGB | Stacking |
+|---|---|---|---|---|
+| Phase 3 `owned` (scaffold, `phase3-003`) | 3 (scaffold + 003 + 004) | 5.67 M | 0.594 / 0.575 / 0.538 | **0.45%** |
+| Phase 3 `control` (no ownership) | — | 12.15 M | 0.602 / 0.588 / 0.555 | 1.44% |
+| Phase 3 cell-only owned (`phase3-002`) | — | 9.83 M | 0.614 / 0.601 / 0.568 | 1.58% |
+| baseline2 S06G architecture (main + 003 concatenated) | 5 | 12.66 M | 0.600 / 0.586 / 0.550 | 15.3% |
+| baseline2 `main` alone | — | 10.11 M | 0.597 / 0.586 / 0.554 | 1.14% |
+| loop2 v005 `main` (loop merge) | 1 | 12.88 M | 0.613 / 0.600 / 0.568 | 0.75% |
+
+- **Completeness:** of the `phase3-002` surface, 97.2% still has a `phase3-003` surface within 0.184, and 99.98% within 0.4. The removed geometry is mostly duplicate and offset layers; the remaining holes are small (about 3% at 0.18–0.4).
+- **Top-down map:** coverage 0.279, median grey 152. Rasters differ in extent between runs, so coverage is not comparable across runs.
 - **Revisit and gap 1:** baseline2 after Phase 2b: 65.7% and 96.6%. loop2: 64.3% and 97.8%.
 - **Tour:**
-  - `tour-002.html` is 80.9 MiB (divisor 630.6), with 1.70 M scaffold viewer triangles and 306 cameras;
-  - `tour-001.html` is 46.0 MiB (divisor 450, 0.91 M triangles);
+  - `phase3-003/tour-002.html` is 82.3 MiB (viewer divisor 757.7, adapted up from 630.6 at 62.5 MiB), with 1.37 M scaffold viewer triangles and 306 cameras;
   - `node --test web/tour/calibration.test.mjs`: 7/7.
-
-**Reading.**
-- **The metric is meaningful.** Concatenating two misaligned worlds (S06G) stacks 15% of rays. A single TSDF stays at 0.75–1.6%, because offsets inside the TSDF truncation are averaged rather than doubled.
-- **Ownership did not lower stacking** (owned 1.58% vs control 1.44%). The stacked-ray count is the same (19,074 vs 19,120), while ownership removed 19% of the vertices. So the remaining ~1.5% is mostly near-surface structure within 18 cm.
-- **Where it concentrates:** segment 11 (`main`, 36 cameras) and segment 0 (the start of `component_001`) stack 4.4% and 4.3%. Every other segment is at 0.5–1.8%. These are candidate revisit places where the offset is close to the 0.21 cell.
-- **Triangles:** owned is below the baseline sum (12.92 M) because duplicate surfaces are removed. The voxel size is the same.
-- **Colours and top-down map:** not dark (median grey 156 vs 159 baseline2 and 165 v005).
+- **Limits measured differently:** v005 is measured at limit 0.133; the others at 0.184.
 
 **Gate reading.**
 - **Passed:**
   - one world for the accepted components (279 placed cameras plus 27 path cameras);
-  - colours and top-down map;
-  - HTML ≤ 100 MB;
-  - an order of magnitude less stacking than the delivered baseline2 one-world architecture.
-- **Not passed:** owned stacking is not below control, and it is above v005 and baseline2 `main` alone.
-- **Next:** the user's visual review of `tour-002.html` decides whether the remaining noise matters.
+  - owned stacking 0.45%: −69% against control, below v005 and baseline2 `main`, and 34× below the baseline2 one-world architecture;
+  - colours and top-down map not dark;
+  - HTML ≤ 100 MB.
+- **Trade-off:** triangles 5.67 M against 12.9 M in baseline2 `main` + `001` + `002`. Duplicates are removed at the same voxel size (0.01329), and about 3% of the surface has small holes.
+- **Next:** the user's visual review of `tour-002.html`.
 
 ## LingBot scaffold Phase 2: placement and segment refinement — 2 December 2026
 
