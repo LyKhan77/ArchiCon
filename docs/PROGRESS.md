@@ -19,6 +19,23 @@
 - The components stay separate, and the gate kept them out rather than stacking them.
 - Reruns `phase3-008` (lantai3) and `phase3-003` (lantai2) equal the earlier meshes.
 
+**Global registration of the candidates** (`78dd1fa`, `138ba5b`): FPFH + RANSAC (rigid), then ICP; voxel = half the Phase 2 reach. The second-chance gate is unchanged.
+
+| Job (run) | Candidate | Target | RANSAC / ICP fitness | Junction after | Reference | Result |
+|---|---|---|---|---|---|---|
+| lantai3 (`phase2-007`) | `component_003` | 236 frames around its path | 0.45 / 0.48 | 8.8% | 81.6% | rejected |
+| lantai3 (`phase2-007`) | `component_004` | 99 frames | 0.63 / 0.65 | 29.9% | 81.6% | rejected |
+| lantai2 (`phase2-003`) | `component_002` | 227 frames | 0.72 / 0.68 | 38.3% | 70.5% | rejected |
+| lantai3 (`phase2-008`) | `component_003` | 82 time-adjacent frames | 0.31 / 0.37 | 13.1% | 82.7% | rejected |
+| lantai3 (`phase2-008`) | `component_004` | none within its 0.4 s window | — | 1.6% | 82.7% | rejected |
+| lantai2 (`phase2-004`) | `component_002` | 79 time-adjacent frames | 0.53 / 0.67 | 38.3% | 70.4% | rejected |
+
+**Reading.**
+- Global registration does not bring these components to the junction agreement of the accepted ones.
+- With a building-wide target, RANSAC can lock onto a look-alike room in this repetitive interior.
+- With a time-adjacent target, the overlap is too weak, which is also why COLMAP split them.
+- The gate held: nothing was forced in. Registering those frames into the main COLMAP model (for example with LingBot pose priors) would be a pipeline change, out of this experiment's scope.
+
 ## Workspace cleanup — 2 December 2026
 
 The user approved deleting old jobs and files, keeping only today's results and their inputs. The concrete list was confirmed before deletion.
