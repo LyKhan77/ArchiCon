@@ -55,20 +55,41 @@ def load_components(job_directory):
     return {cid: (run_id, load_depth_run(resolve_run_dir(ROOT, run_id))) for cid, run_id in runs.items()}
 
 
-def place(components, lingbot):
+def place(components, lingbot, include=()):
+    """Accepted components, plus the second-chance candidates in `include`, mapped into the root world."""
     placed = place_components(lingbot, {cid: {f: centre(E) for f, E in zip(d['frame_ids'], d['w2c'])}
                                         for cid, (_, d) in components.items()})
     rows = []
-    for cid in placed['accepted']:
+    for cid in placed['accepted'] + [c for c in include if c in placed['candidates']]:
         d = components[cid][1]
+        matrix = placed['to_root'][cid] if cid in placed['to_root'] else placed['candidates'][cid]
         for k, fid in enumerate(d['frame_ids']):
-            w2c, scale = transform_frame(d['w2c'][k], placed['to_root'][cid])
+            w2c, scale = transform_frame(d['w2c'][k], matrix)
             rows.append((d['times'][k], fid, cid, (d['depth'][k] * scale).astype(np.float32), d['K'][k], w2c, scale))
     rows.sort(key=lambda row: (row[0], row[1]))
     frames = dict(times=np.array([r[0] for r in rows]), frame_ids=[r[1] for r in rows], labels=np.array([r[2] for r in rows]),
                   depth=np.stack([r[3] for r in rows]), K=np.stack([r[4] for r in rows]), w2c=np.stack([r[5] for r in rows]),
                   scale=np.array([r[6] for r in rows]))
     return placed, frames
+
+
+def candidate_verdicts(frames, w2c, labels, candidates):
+    """A second-chance candidate is accepted when its time-adjacent junctions with other components agree at least as
+    well as the junctions between already accepted components (else the job's revisit-free gap-1 level)."""
+    labels = np.asarray(labels)
+    adjacent = junction_pairs(labels)
+    data = dict(frames, w2c=w2c)
+    def score(pairs):
+        return agreement(data, w2c, pairs)[0] if pairs else None
+    reference = score([(i, j) for i, j in adjacent if labels[i] not in candidates and labels[j] not in candidates])
+    if reference is None:
+        reference = score([(k, k + 1) for k in range(len(labels) - 1) if labels[k] == labels[k + 1]])
+    verdicts = {}
+    for cid in candidates:
+        mine = score([(i, j) for i, j in adjacent if cid in (labels[i], labels[j])])
+        verdicts[cid] = dict(junction=mine, reference=reference, pairs=sum(cid in (labels[i], labels[j]) for i, j in adjacent),
+                             accepted=bool(mine is not None and reference is not None and mine >= reference))
+    return verdicts
 
 
 def plan_edges(segments, labels, pairs):
@@ -230,26 +251,44 @@ def main(argv=None):
     os.environ['CUDA_VISIBLE_DEVICES'] = uuid  # before Open3D loads
     predictions, manifest = ROOT / args.predictions, ROOT / args.manifest
     components = load_components(directory)
-    placed, frames = place(components, lingbot_centres(predictions, manifest))
-    depth, K, w2c, labels = frames['depth'], frames['K'], frames['w2c'], frames['labels']
-    valid = np.where(np.isfinite(depth) & (depth > 0), depth, np.nan)
-    median_depth = np.nanmedian(valid.reshape(len(depth), -1), axis=1)
-    pairs = find_revisits(K, w2c, median_depth)
-    before = measure(depth, K, w2c, pairs, labels)
-    segments = split_segments(np.stack([centre(E) for E in w2c]), labels, median_depth)
-    refined, edges = w2c, dict(skipped='no revisit pairs')
-    if pairs:  # revisits set the ICP distance
-        with FileLock(ROOT / 'outputs/.locks' / f'{uuid}.lock'):
-            import open3d as o3d
-            device = 'CUDA:0' if o3d.core.cuda.is_available() else 'CPU:0'
-            refined, edges = refine(frames, pairs, segments, placed['root'], device)
-            edges['device'] = device
-    after = measure(depth, K, refined, pairs, labels)
+    lingbot = lingbot_centres(predictions, manifest)
+
+    def run(include):
+        placed, frames = place(components, lingbot, include)
+        depth, K, w2c, labels = frames['depth'], frames['K'], frames['w2c'], frames['labels']
+        valid = np.where(np.isfinite(depth) & (depth > 0), depth, np.nan)
+        median_depth = np.nanmedian(valid.reshape(len(depth), -1), axis=1)
+        pairs = find_revisits(K, w2c, median_depth)
+        before = measure(depth, K, w2c, pairs, labels)
+        segments = split_segments(np.stack([centre(E) for E in w2c]), labels, median_depth)
+        refined, edges = w2c, dict(skipped='no revisit pairs')
+        if pairs:  # revisits set the ICP distance
+            with FileLock(ROOT / 'outputs/.locks' / f'{uuid}.lock'):
+                import open3d as o3d
+                device = 'CUDA:0' if o3d.core.cuda.is_available() else 'CPU:0'
+                refined, edges = refine(frames, pairs, segments, placed['root'], device)
+                edges['device'] = device
+        return placed, frames, pairs, before, segments, refined, edges
+
+    # Second chance: residual-rejected components join the refinement; those whose junctions do not reach the
+    # accepted components' junction agreement are dropped and the run is repeated without them.
+    candidates = list(place_components(lingbot, {cid: {f: centre(E) for f, E in zip(d['frame_ids'], d['w2c'])}
+                                                 for cid, (_, d) in components.items()})['candidates'])
+    placed, frames, pairs, before, segments, refined, edges = run(candidates)
+    verdicts = candidate_verdicts(frames, refined, frames['labels'], candidates) if candidates else {}
+    passed = [c for c in candidates if verdicts[c]['accepted']]
+    if passed != candidates:
+        placed, frames, pairs, before, segments, refined, edges = run(passed)
+    labels = frames['labels']
+    after = measure(frames['depth'], frames['K'], refined, pairs, labels)
+    accepted = placed['accepted'] + passed
+    rejected = {c: r for c, r in placed['rejected'].items() if c not in passed}
     total = sum(len(d['frame_ids']) for _, d in components.values())
-    report = dict(job=args.job, depth_runs={cid: run for cid, (run, _) in components.items()},
+    report = dict(job=args.job, depth_runs={cid: run_id for cid, (run_id, _) in components.items()},
                   predictions=str(args.predictions), predictions_sha256=hashlib.sha256(predictions.read_bytes()).hexdigest(),
                   manifest=str(args.manifest),
-                  placement=dict(root=placed['root'], accepted=placed['accepted'], rejected=placed['rejected'], fit=placed['fit']),
+                  placement=dict(root=placed['root'], accepted=accepted, rejected=rejected, fit=placed['fit'],
+                                 second_chance=verdicts),
                   frames_placed=len(frames['frame_ids']), frames_total=total, revisit_pairs=len(pairs),
                   cross_component_pairs=sum(labels[i] != labels[j] for i, j in pairs),
                   edges=edges, before=before, after=after, elapsed_seconds=round(time.monotonic() - started, 1),

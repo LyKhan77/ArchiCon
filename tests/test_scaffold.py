@@ -51,6 +51,9 @@ class ScaffoldTests(unittest.TestCase):
         placed = place_components(lingbot, components)
         self.assertEqual(placed['rejected'], {'component_002': 'residual'})
         self.assertEqual(sorted(placed['accepted']), ['component_001', 'main'])
+        # A residual rejection still gets its LingBot placement as a second-chance candidate.
+        self.assertEqual(list(placed['candidates']), ['component_002'])
+        self.assertEqual(np.asarray(placed['candidates']['component_002']).shape, (4, 4))
 
     def test_walk_on_one_floor_with_mirrored_height_noise_is_placed(self):
         # Camera centres on one floor: height varies ~1% of the walk. Height noise anti-correlated between the two

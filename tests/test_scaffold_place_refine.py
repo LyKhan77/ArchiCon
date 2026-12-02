@@ -83,5 +83,25 @@ class EdgeAgreementTests(unittest.TestCase):
         np.testing.assert_allclose(np.linalg.inv(np.r_[refined[1], [[0, 0, 0, 1]]])[:3, 3], 0, atol=1e-9)
 
 
+class SecondChanceTests(unittest.TestCase):
+    def frames(self, candidate_offset):
+        # A wall at z = 2 seen by five cameras in time order; the candidate's camera may sit too far back.
+        K = np.array([[50., 0, 32], [0, 50., 24], [0, 0, 1]])
+        w2c = np.stack([np.eye(4)] * 5)[:, :3].copy(); w2c[3, 2, 3] = candidate_offset
+        labels = np.array(['main', 'component_001', 'main', 'component_003', 'main'])
+        return dict(depth=np.full((5, 48, 64), 2.0), K=np.stack([K] * 5), w2c=w2c), labels
+
+    def test_candidate_with_junctions_as_good_as_accepted_ones_is_accepted(self):
+        frames, labels = self.frames(0.)
+        verdict = load_script().candidate_verdicts(frames, frames['w2c'], labels, ['component_003'])
+        self.assertTrue(verdict['component_003']['accepted'])
+
+    def test_candidate_whose_junctions_disagree_is_rejected(self):
+        frames, labels = self.frames(.2)
+        verdict = load_script().candidate_verdicts(frames, frames['w2c'], labels, ['component_003'])
+        self.assertFalse(verdict['component_003']['accepted'])
+        self.assertEqual(verdict['component_003']['reference'], 1.0)
+
+
 if __name__ == '__main__':
     unittest.main()

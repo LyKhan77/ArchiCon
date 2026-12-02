@@ -47,15 +47,16 @@ def place_components(lingbot, components):
     if root not in fits:
         raise ValueError('Root component could not be fitted to the LingBot trajectory: ' + rejected[root])
     limit = max(SIGMAS * fits[root]['rms_rel'], RELATIVE_FLOOR)
-    to_root, accepted = {}, []
+    to_root, accepted, candidates = {}, [], {}
     root_inverse = np.linalg.inv(fits[root]['S'])
     for cid, fit in fits.items():
         if cid != root and fit['rms_rel'] > limit:
             rejected[cid] = 'residual'
+            candidates[cid] = root_inverse @ fit['S']  # second chance: refinement may still close its junctions
             continue
         to_root[cid] = np.eye(4) if cid == root else root_inverse @ fit['S']
         accepted.append(cid)
-    return dict(root=root, to_root=to_root, accepted=accepted, rejected=rejected,
+    return dict(root=root, to_root=to_root, accepted=accepted, rejected=rejected, candidates=candidates,
                 fit={cid: {k: v for k, v in fit.items() if k != 'S'} for cid, fit in fits.items()})
 
 
