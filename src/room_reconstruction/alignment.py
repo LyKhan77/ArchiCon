@@ -21,8 +21,12 @@ def transform_points(points, matrix):
     return points @ matrix[:3, :3].T + matrix[:3, 3]
 
 
-def fit_similarity(source, target):
-    """Umeyama source-to-target similarity; reject underdetermined trajectories."""
+def fit_similarity(source, target, proper_inputs=False):
+    """Umeyama source-to-target similarity; reject underdetermined trajectories.
+
+    proper_inputs: both trajectories come from proper (right-handed) camera rotations, so a reflection optimum can
+    only come from noise across a near-planar walk; take the best proper rotation instead of refusing.
+    """
     source, target = np.asarray(source, float), np.asarray(target, float)
     if (source.ndim != 2 or source.shape[1] != 3 or source.shape != target.shape
             or len(source) < 3 or not np.isfinite(source).all() or not np.isfinite(target).all()):
@@ -35,7 +39,7 @@ def fit_similarity(source, target):
     u, singular, vt = np.linalg.svd(y.T @ x / len(x))
     sign = np.ones(3)
     if np.linalg.det(u @ vt) < 0:
-        if singular[-1] > singular[0] * 1e-8:
+        if not proper_inputs and singular[-1] > singular[0] * 1e-8:
             raise ValueError('Similarity would require a reflected coordinate frame')
         sign[-1] = -1
     rotation = (u * sign) @ vt

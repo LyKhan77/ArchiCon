@@ -20,13 +20,13 @@ def _extent(points):
 def trimmed_similarity(source, target):
     """Sim3 source->target; drop residuals above median + 3 robust sigma once and refit."""
     source, target = np.asarray(source, float), np.asarray(target, float)
-    fit = fit_similarity(source, target)
+    fit = fit_similarity(source, target, proper_inputs=True)
     residual = np.linalg.norm(source @ fit[:3, :3].T + fit[:3, 3] - target, axis=1)
     spread = float(np.median(np.abs(residual - np.median(residual))))
     limit = max(np.median(residual) + SIGMAS * MAD_TO_SIGMA * spread, RELATIVE_FLOOR * max(_extent(target), 1.0))
     inliers = residual <= limit
     if not inliers.all():
-        fit = fit_similarity(source[inliers], target[inliers])
+        fit = fit_similarity(source[inliers], target[inliers], proper_inputs=True)
         residual = np.linalg.norm(source @ fit[:3, :3].T + fit[:3, 3] - target, axis=1)
     return fit, inliers, float(np.sqrt(np.mean(residual[inliers] ** 2)))
 

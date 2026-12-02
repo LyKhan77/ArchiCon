@@ -52,6 +52,16 @@ class ScaffoldTests(unittest.TestCase):
         self.assertEqual(placed['rejected'], {'component_002': 'residual'})
         self.assertEqual(sorted(placed['accepted']), ['component_001', 'main'])
 
+    def test_walk_on_one_floor_with_mirrored_height_noise_is_placed(self):
+        # Camera centres on one floor: height varies ~1% of the walk. Height noise anti-correlated between the two
+        # trajectories makes the unconstrained Umeyama optimum a reflection, as in lantai3-pt1-baseline2 main.
+        rng = np.random.default_rng(3); ids = [f'f{i:03d}' for i in range(80)]
+        walk = np.c_[rng.normal(size=(80, 2)) * 5, rng.normal(size=80) * .05]
+        lingbot = dict(zip(ids, walk)); colmap = walk * [1, 1, -1]
+        placed = place_components(lingbot, {'main': dict(zip(ids, colmap))})
+        self.assertEqual(placed['accepted'], ['main'])
+        self.assertLess(placed['fit']['main']['rms_rel'], .01)
+
     def test_degenerate_component_rejected_with_reason(self):
         lingbot, components, ids = scene()
         two = {k: components['main'][k] for k in ids[:2]}  # two frames: fit_similarity raises
