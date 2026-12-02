@@ -1,5 +1,24 @@
 # Progres eksekusi — 26 Oktober 2026
 
+### Second chance for components that failed placement (`0ae6f58`, `ebd1b1c`)
+
+**Method.**
+- Components rejected for their Sim3 residual join refinement as candidates, at their LingBot placement.
+- A candidate is accepted when the agreement of its time-adjacent junctions after refinement reaches the agreement between already accepted components. Otherwise the run repeats without it.
+- Components on another DA3 grid (lantai3 `component_004`, 756×434) are resampled for the placement metrics only.
+
+| Job | Candidate | Fit RMS / gate | Junction after refinement | Reference | Result |
+|---|---|---|---|---|---|
+| `lantai3-pt1-baseline2` (`phase2-006`) | `component_003` (tour frames 239–253) | 5.0% / 4.3% | 5.2% (42 pairs) | 81.7% | rejected |
+| `lantai3-pt1-baseline2` | `component_004` | 4.9% / 4.3% | 28.5% (2 pairs) | 81.7% | rejected |
+| `lantai2-pt1-e2` (`phase2-002`) | `component_002` | 5.75% / 3.7% | 24.5% (40 pairs) | 69.8% | rejected |
+
+**Reading.**
+- Rigid ICP from the LingBot placement cannot close these junctions. The placement error of a rejected component (about 5% of the trajectory extent) is larger than the ICP reach.
+- Its LingBot track may itself be off there: the pilot fit gave `component_003` a 9.6% RMS.
+- The components stay separate, and the gate kept them out rather than stacking them.
+- Reruns `phase3-008` (lantai3) and `phase3-003` (lantai2) equal the earlier meshes.
+
 ## Workspace cleanup — 2 December 2026
 
 The user approved deleting old jobs and files, keeping only today's results and their inputs. The concrete list was confirmed before deletion.
