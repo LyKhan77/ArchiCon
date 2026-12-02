@@ -13,8 +13,10 @@ def load_script():
 
 
 class DivisorBudgetTests(unittest.TestCase):
-    def test_divisor_within_budget_is_kept(self):
-        self.assertEqual(load_script().divisor_for_budget(450, 80 * MB), 450)
+    def test_divisor_grows_under_budget_up_to_the_export_maximum(self):
+        script = load_script()
+        self.assertAlmostEqual(script.divisor_for_budget(450, 46 * MB), 450 * (100 / 46) ** .5 * .95)
+        self.assertEqual(script.divisor_for_budget(1900, 10 * MB), 2000)
 
     def test_divisor_shrinks_with_size(self):
         self.assertAlmostEqual(load_script().divisor_for_budget(450, 150 * MB), 450 * (100 / 150) ** .5 * .95)

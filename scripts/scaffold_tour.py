@@ -15,17 +15,18 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src')); sys.path.insert(0, str(ROOT / 'scripts'))
 
 BUDGET = 100 * 1024 ** 2   # Decision 11: tour HTML at most 100 MB
-MIN_DIVISOR = 100          # export_room_tour.viewer_divisor lower bound
+MIN_DIVISOR, MAX_DIVISOR = 100, 2000  # export_room_tour.viewer_divisor bounds
 MARGIN = .95               # aim a little under the budget
 
 
 def divisor_for_budget(divisor, html_bytes, budget_bytes=BUDGET):
-    """Viewer triangles grow with divisor^2 and the HTML with them: shrink by sqrt(budget / size)."""
-    if html_bytes <= budget_bytes:
-        return divisor
-    if divisor <= MIN_DIVISOR:
+    """Viewer triangles grow with divisor^2 and the HTML with them: scale by sqrt(budget / size), a little under budget.
+
+    Detail adapts both ways (Decision 11): a light HTML gets a finer viewer mesh, a heavy one a coarser mesh.
+    """
+    if html_bytes > budget_bytes and divisor <= MIN_DIVISOR:
         raise ValueError(f'HTML {html_bytes / 1024 ** 2:.0f} MB over budget at the minimum viewer divisor')
-    return max(MIN_DIVISOR, divisor * math.sqrt(budget_bytes / html_bytes) * MARGIN)
+    return min(MAX_DIVISOR, max(MIN_DIVISOR, divisor * math.sqrt(budget_bytes / html_bytes) * MARGIN))
 
 
 def main(argv=None):
