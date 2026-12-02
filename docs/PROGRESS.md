@@ -36,6 +36,23 @@
 - With a time-adjacent target, the overlap is too weak, which is also why COLMAP split them.
 - The gate held: nothing was forced in. Registering those frames into the main COLMAP model (for example with LingBot pose priors) would be a pipeline change, out of this experiment's scope.
 
+### Second review fixes (`0649594`)
+
+The final review of `44a781e..1014a44` found 0 Critical, 3 Important and 9 Minor. The Important ones are fixed with failing-first tests:
+- **Wall faces:** each sample carries a view vector. Two surfaces count as the same only when seen from the same side, so both faces of a wall seen from two rooms are kept.
+- **Order:** free-space votes now run before ownership. Ownership ranks only the samples free space kept, so a removed floater can no longer take the real surface with it.
+- **Projection:** free-space projections round to pixel centres (they used to floor, a half-pixel bias).
+
+| Run | Floaters median / p90 | Visible holes median / p90 | Stacking | Triangles | Top-down columns lost |
+|---|---|---|---|---|---|
+| lantai3 `phase3-006` | 2.8% / 9.9% | 0.5% / 3.7% | 0.37% | 6.64 M | 1.3% |
+| lantai3 **`phase3-009`** | 2.5% / 10.2% | **0.4% / 3.4%** | 0.38% | 6.64 M | 1.1% |
+| lantai2 `phase3-002` | 3.9% / 47.5% | — | 0.40% | 3.91 M | 0.2% |
+| lantai2 **`phase3-004`** | 3.9% / 49.2% | — | 0.40% | 3.90 M | 0.2% |
+
+- Every dropped sample keeps a replacement within reach (0 without).
+- Tours: `lantai3-pt1-baseline2/phase3-009/tour-001.html` (87.0 MiB) and `lantai2-pt1-e2/phase3-004/tour-001.html` (63.6 MiB).
+
 ## Workspace cleanup — 2 December 2026
 
 The user approved deleting old jobs and files, keeping only today's results and their inputs. The concrete list was confirmed before deletion.
