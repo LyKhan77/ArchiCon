@@ -66,7 +66,7 @@ end_product/<job_id>/
     manifest.json, README.md   Checksum dan petunjuk paket
 ```
 
-Eksperimen closed berada di `outputs/archive/experiments_2026-10-16/`; restore diperlukan sebelum resume/reuse lama. Produk `end_product/part1/` dan `part2/` tetap utuh pada workspace yang memilikinya. Root PRD/ROADMAP/PROGRESS adalah pointer kompatibilitas; dokumen utama berada di docs. `.run-index/` menghubungkan run-ID dengan stage bersarang, dan ikut diverifikasi saat transfer.
+Arsip eksperimen closed `outputs/archive/experiments_2026-10-16/` dihapus atas persetujuan pengguna pada 2 Desember 2026 (lihat docs/PROGRESS.md); job lama yang bergantung padanya tidak dapat di-resume. Produk `end_product/part1/` dan `part2/` tetap utuh pada workspace yang memilikinya. Root PRD/ROADMAP/PROGRESS adalah pointer kompatibilitas; dokumen utama berada di docs. `.run-index/` menghubungkan run-ID dengan stage bersarang, dan ikut diverifikasi saat transfer.
 
 ## Review hasil
 
