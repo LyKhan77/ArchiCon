@@ -1,5 +1,32 @@
 # Progres eksekusi — 26 Oktober 2026
 
+## LingBot scaffold Phase 1: depth scale on revisits — 2 December 2026
+
+**Question.** Does a per-frame DA3 depth scale correction remove the stacking at revisited places inside one COLMAP world? Phase 1 is the gate before LingBot placement and dense refinement.
+
+**Method.** `scripts/scaffold_scale_experiment.py` reads an existing S05 depth run and writes `outputs/experiments/lingbot-scaffold/JOB/phase1-002/report.json`. Poses stay unchanged.
+- **Revisit pairs** are found automatically (`find_revisits`). All thresholds come from the frames: centre distance ≤ median depth, path ≥ 2× median depth, axes within the horizontal FOV, one nearest return per frame.
+- **The scale solve** (`normalise_scales`) gives one log-scale per frame. It uses neighbour pairs (i+1, i+2) plus revisit pairs, two passes, and 3 × 1.4826 × MAD rejection.
+- **Overlap minimum:** half the median overlap of each pair class.
+
+| Job (`S05_depth_main`) | Frames | Revisit pairs | Revisit within 5% | Revisit median error | Gap 1 within 5% | Gap 10 within 5% | Scale p10–p90 |
+|---|---|---|---|---|---|---|---|
+| `lantai3-pt1-loop2`, before | 273 | 32 | 62.9% | 3.2% | 97.8% | 72.6% | — |
+| `lantai3-pt1-loop2`, after | | | 70.2% | 2.7% | 97.9% | 77.6% | 0.921–1.055 |
+| `lantai3-pt1-baseline2`, before | 211 | 32 | 66.3% | 3.5% | 97.8% | 80.2% | — |
+| `lantai3-pt1-baseline2`, after | | | 65.3% | 3.4% | 97.7% | 82.6% | 0.982–1.017 |
+
+**Findings.**
+- **Revisits disagree even inside one COLMAP world.** Baseline2 `main` revisits agree only 66%, while consecutive frames agree 98%.
+- **Scale correction helps only partly.**
+  - loop2 gains 7 points at revisits and 5 points at gap 10.
+  - baseline2 gains nothing at revisits.
+  - Gap 1 is unchanged, so the correction does not damage local consistency.
+- **The first run (phase1-001) dropped every revisit constraint.** The neighbour overlap minimum (7840 px) was above the revisit overlap (median 3982 px). The neighbour chain then drifted: scales 0.86–1.13, and revisit agreement fell to 56.5%. Fixed in phase1-002, where each pair class uses its own minimum.
+- **The automatic revisits differ from the 8 manual loop pairs.** Applying the same solve to the manual pairs lifts them from 60% to 66–70%.
+
+**Gate reading.** Depth scale is a contributor but not the main cause. Most of the revisit disagreement must be removed by pose refinement: Phase 2, multi-frame dense alignment between visit segments.
+
 ## GPU surface quality on `lantai3-pt1-loop2` — 1 December 2026
 
 - **v003, the 504 defaults on the GPU path.**
