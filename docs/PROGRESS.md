@@ -41,6 +41,39 @@
 - Pose graph: odometry ICP noise lowers revisit agreement (64.3% → 60.1%).
 - Gap 1: did not drop.
 
+### Phase 2b: COLMAP odometry, component junctions, gated loops
+
+**Changes (`23ce224`, `c9ccf41`, `e841cb6`).**
+- **Odometry:** successive segments of one component keep their COLMAP relative pose (identity edges, measured at identity).
+- **Segments:** one segment per component per path window, so interleaved components no longer split into one-frame segments.
+- **Junction edges:** ICP between segments of different components that are adjacent in time. The reach is 3 × the median junction depth error × the median depth (57 cm on baseline2). The revisit reach (18 cm) found no correspondences there.
+- **Edge gate:** an ICP edge is kept when it overlaps as well as the job's odometry and raises the depth agreement of its own frame pairs.
+- **Loops:** used only when the optimised graph with them beats the graph without them on revisit agreement.
+- **Groups:** each connected group of segments is optimised with its lowest node fixed.
+
+**Oracle check (in-sample, optimistic).** For each revisit pair, ICP applied directly between the two frames:
+- loop2: mean agreement 61.1% → 65.9%;
+- baseline2: 64.4% → 69.1%;
+- segment-level ICP: 60.6% and 60.8%.
+
+Against the 97% gap-1 reference, a rigid pose correction can close at most about 5 points. The rest of the revisit disagreement is view-dependent DA3 depth, which is not rigid. Ownership fusion (Phase 3, one owner per area) is the designed answer to that.
+
+**Results.** "Junction" means adjacent frames from different components.
+
+| Job | Graph | Junction within 5% (median error) | Revisit within 5% | Gap 1 | Gap 10 |
+|---|---|---|---|---|---|
+| `lantai3-pt1-baseline2`, before | — | 27.7% (11.2%) | 65.7% | 96.6% | 82.1% |
+| `lantai3-pt1-baseline2`, after (phase2-004) | 12 odometry, 2/5 junctions, 0/3 loops | **83.1% (3.5%)** | 65.7% | 96.6% | 83.7% |
+| `lantai3-pt1-loop2`, before = after (phase2-005) | 11 odometry, loops rejected by the graph gate | — | 64.3% | 97.8% | 72.6% |
+
+- **Junctions:** the `component_001` ↔ `component_002` junctions align. The `component_002` ↔ `main` junction has no overlap even at 57 cm (fitness 0.01), so that group keeps its LingBot placement relative to `main`.
+
+**Gate reading.**
+- Placement: passed (299/326 frames in one world).
+- Junctions: 27.7% → 83.1%.
+- Gap 1: did not drop.
+- Revisit agreement: not raised. The cause is non-rigid depth, not pose, and pose refinement cannot fix it.
+
 ## LingBot scaffold Phase 1: depth scale on revisits — 2 December 2026
 
 **Question.** Does a per-frame DA3 depth scale correction remove the stacking at revisited places inside one COLMAP world? Phase 1 is the gate before LingBot placement and dense refinement.
