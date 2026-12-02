@@ -1,6 +1,6 @@
 # Progres eksekusi — 26 Oktober 2026
 
-### Second chance for components that failed placement (`0ae6f58`, `ebd1b1c`)
+### Second chance for components that failed placement (`0ae6f58`, `69c1ff2`)
 
 **Method.**
 - Components rejected for their Sim3 residual join refinement as candidates, at their LingBot placement.
