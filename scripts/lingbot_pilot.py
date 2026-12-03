@@ -26,6 +26,11 @@ def workspace(name, *, exists=True):
     return path
 
 
+def memory_fraction(budget_gib, total_bytes):
+    """Share of the device the PyTorch allocator may reserve: the GPU budget, never more than the whole device."""
+    return min(1.0, budget_gib * 1024 ** 3 / total_bytes)
+
+
 def infer(args):
     import numpy as np
     if not args.gpu.startswith('GPU-'):
@@ -68,6 +73,8 @@ def infer(args):
     keyframe_interval = args.keyframe_interval or (1 if count <= 320 else (count + 319) // 320)
     attempts = []
     device = torch.device('cuda')
+    # Budget guard, as in smoke_da3: allocations past the budget raise OOM, handled by the keyframe loop below.
+    torch.cuda.set_per_process_memory_fraction(memory_fraction(args.budget_gib, torch.cuda.get_device_properties(0).total_memory), 0)
     dtype = torch.bfloat16 if torch.cuda.get_device_capability()[0] >= 8 else torch.float16
 
     def build(use_sdpa):

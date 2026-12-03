@@ -35,6 +35,12 @@ class LingbotPilotMapTests(unittest.TestCase):
         heights = np.array(cameras)[:, :3, 3] @ basis[1]
         self.assertAlmostEqual(module.floor_height(display[:, 1], heights), 0.0, delta=.03)
 
+    def test_gpu_cap_is_the_budget_share_of_the_device(self):
+        module = pilot()
+        gib = 1024 ** 3
+        self.assertAlmostEqual(module.memory_fraction(14, 16 * gib), .875)
+        self.assertEqual(module.memory_fraction(40, 16 * gib), 1.0)
+
     def test_unproject_inverts_projection(self):
         module = pilot()
         K = np.array([[[100., 0, 4], [0, 100., 3], [0, 0, 1]]])
