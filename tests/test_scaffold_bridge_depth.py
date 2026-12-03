@@ -41,6 +41,13 @@ class BridgeHelperTests(unittest.TestCase):
             self.assertEqual(list(p), list(range(11)))  # the 11 placed frames nearest in time
             self.assertEqual(list(p), sorted(p))
 
+    def test_frames_only_in_rejected_components_become_bridges(self):
+        # b and d have S05 depth only in a rejected component (or none at all); a and c were placed.
+        lingbot = dict(a=None, b=None, c=None, d=None)
+        placed = dict(a=None, c=None)
+        times = dict(a=1., b=3., c=2., d=.5)
+        self.assertEqual(load_script().bridge_frames(lingbot, placed, times), ['d', 'b'])
+
     def test_no_bridges_gives_no_windows(self):
         self.assertEqual(load_script().bridge_windows([], [0., .5, 1.]), [])
 

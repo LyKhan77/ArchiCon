@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""LingBot scaffold Phase 3: DA3 depth for bridge frames (LingBot frames no COLMAP component registered).
+"""LingBot scaffold Phase 3: DA3 depth for bridge frames (LingBot frames no accepted COLMAP component placed).
 
 Each bridge frame is undistorted with the root camera model and takes the LingBot pose carried through the nearest
 placed frame. DA3-LARGE runs pose-conditioned in windows padded with placed neighbours (their refined Phase 2 poses),
@@ -68,6 +68,12 @@ def distortion(model, params):
     return np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1]]), np.r_[coefficients, np.zeros(4 - len(coefficients))]
 
 
+def bridge_frames(lingbot, placed, times):
+    """LingBot frames that no accepted component placed, by time: frames COLMAP missed and frames only a rejected
+    component holds (their own depth lives in a world that did not fit, so they are re-depthed like any gap)."""
+    return sorted((f for f in lingbot if f not in placed), key=lambda f: times[f])
+
+
 def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -82,10 +88,8 @@ def next_run_dir(base, prefix):
 
 def plan_bridges(job, phase2, predictions, manifest):
     """Bridge frames, their carried poses and the windows, from Phase 2 poses and the LingBot predictions."""
-    from room_reconstruction.pipeline_layout import job_dir, resolve_run_dir
     from room_reconstruction.scaffold import trimmed_similarity
     from scaffold_place_refine import centre
-    directory = job_dir(ROOT, job)
     poses = np.load(phase2 / 'poses.npz')
     report = json.loads((phase2 / 'report.json').read_text())
     root = report['placement']['root']
@@ -103,14 +107,7 @@ def plan_bridges(job, phase2, predictions, manifest):
         if fid not in placed or cid == root:
             full = np.eye(4); full[:3] = poses['w2c_refined'][k][:3]
             placed[fid] = dict(component=cid, c2w=np.linalg.inv(full), row=k)
-    stages = json.loads((directory / 'stages.json').read_text())
-    registered = set()
-    for name, attempts in stages.items():
-        passed = [a for a in attempts if a['status'] == 'passed']
-        if name.startswith('S05_depth_') and passed:
-            depth_report = json.loads((resolve_run_dir(ROOT, passed[-1]['run_id']) / 'report.json').read_text())
-            registered |= {a.get('frame_id') or Path(a['file']).stem for a in depth_report['artifacts']}
-    bridges = sorted((f for f in lingbot if f not in registered), key=lambda f: times[f])
+    bridges = bridge_frames(lingbot, placed, times)
     shared = [f for f in placed if f in lingbot and placed[f]['component'] == root]
     S, _, _ = trimmed_similarity(np.array([centre(np.linalg.inv(placed[f]['c2w'])) for f in shared]),
                                  np.array([lingbot[f][:3, 3] for f in shared]))

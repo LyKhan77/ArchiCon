@@ -68,6 +68,23 @@ def bridge_model_rows(times, ids, components, root, t, count):
     return sorted(best.values(), key=lambda k: (times[k], k))
 
 
+def bridge_order(bridge_times, placed_times):
+    """Bridge ids nearest in time to a placed frame first, so a chain of accepted bridges grows out from the placed
+    world (a bridge far from every placed frame is checked against the bridges accepted next to it)."""
+    placed_times = np.asarray(placed_times, float)
+    return sorted(bridge_times, key=lambda f: (float(np.min(np.abs(placed_times - bridge_times[f]))), f))
+
+
+def bridge_model(times, ids, components, root, t, count, accepted):
+    """A bridge's model: the `count` frames nearest in time to t among the placed frames (bridge_model_rows) and the
+    bridges accepted so far ({frame_id: time}). Returns (placed rows, accepted bridge ids), each by time."""
+    pool = [(abs(times[k] - t), 0, k) for k in bridge_model_rows(times, ids, components, root, t, count)]
+    pool += [(abs(s - t), 1, f) for f, s in accepted.items()]
+    chosen = sorted(pool, key=lambda x: (x[0], x[1], str(x[2])))[:count]
+    rows = sorted((k for _, kind, k in chosen if kind == 0), key=lambda k: (times[k], k))
+    return rows, sorted((f for _, kind, f in chosen if kind == 1), key=lambda f: (accepted[f], f))
+
+
 def bridge_accepted(result, reference):
     from room_reconstruction.dense_refine import select_loop_edges
     return bool(select_loop_edges([result], reference))
@@ -257,9 +274,10 @@ def main(argv=None):
         device = 'CUDA:0' if o3d.core.cuda.is_available() else 'CPU:0'
         bridges, bridge_rows = {}, []
         bridge_dir = None if args.bridges == 'none' else ROOT / args.bridges
-        for artifact in (json.loads((bridge_dir / 'report.json').read_text())['artifacts'] if bridge_dir else []):
-            fid = artifact['frame_id']
-            with np.load(bridge_dir / artifact['file']) as z:
+        artifacts = {a['frame_id']: a for a in (json.loads((bridge_dir / 'report.json').read_text())['artifacts'] if bridge_dir else [])}
+        chain = {}  # accepted bridge id -> time: later bridges register against them too (chained model)
+        for fid in bridge_order({f: plan['times'][f] for f in artifacts}, times):
+            with np.load(bridge_dir / artifacts[fid]['file']) as z:
                 bridge = dict(depth=z['depth'], conf=z['conf'], processed_rgb=z['processed_rgb'], K=z['K'], w2c=full(z['w2c']))
             near = bridge_model_rows(times, frames.ids, frames.components, root, plan['times'][fid], MODEL_NEIGHBOURS)
             loaded = {k: frames.load(k) for k in near}
@@ -267,16 +285,23 @@ def main(argv=None):
                 # Lists, not stacks: components may have different DA3 grids.
                 return frames_cloud([loaded[k]['depth'] for k in keys], [loaded[k]['K'] for k in keys],
                                     [loaded[k]['w2c'] for k in keys], voxel, device)
+            # The gate's reference stays the placed frames' own agreement; only the model gains accepted bridges.
             reference = [identity_edge(cloud([k]), cloud([j for j in near if j != k]), max_distance, device) for k in near[:2]]
+            rows, chained = bridge_model(times, frames.ids, frames.components, root, plan['times'][fid], MODEL_NEIGHBOURS, chain)
+            members = [loaded[k] for k in rows] + [bridges[f][1] for f in chained]
+            model = frames_cloud([m['depth'] for m in members], [m['K'] for m in members], [m['w2c'] for m in members],
+                                 voxel, device)
             result = register_segments(frames_cloud(bridge['depth'][None], bridge['K'][None], bridge['w2c'][None], voxel, device),
-                                       cloud(list(near)), max_distance, device)
+                                       model, max_distance, device)
             accepted = bridge_accepted(result, reference)
             bridge_rows.append(dict(frame_id=fid, accepted=accepted, fitness=round(result['fitness'], 3),
-                                    rmse=round(result['inlier_rmse'], 4),
+                                    rmse=round(result['inlier_rmse'], 4), chained=chained,
                                     reference_fitness=[round(r['fitness'], 3) for r in reference]))
             if accepted:
                 bridge['w2c'] = bridge['w2c'] @ np.linalg.inv(result['transform'])
+                chain[fid] = plan['times'][fid]
             bridges[fid] = (accepted, bridge)
+        bridge_rows.sort(key=lambda row: plan['times'][row['frame_id']])
         # Global free space (Phase 3d): drop samples that more other views see through than see (walkway floaters).
         from room_reconstruction.freespace import seen_through, visibility_votes
         voters = []

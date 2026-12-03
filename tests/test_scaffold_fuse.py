@@ -47,6 +47,19 @@ class FuseHelperTests(unittest.TestCase):
         self.assertEqual(components[rows[0]], 'main')
         self.assertEqual(components[rows[2]], 'component_001')  # the larger non-root component
 
+    def test_accepted_bridges_join_the_model_nearest_in_time(self):
+        script = load_script()
+        ids, components, times = ['a', 'b', 'c', 'd'], ['main'] * 4, np.array([5., 6., 7., 8.])
+        rows, chained = script.bridge_model(times, ids, components, 'main', 1., 3, {'x': 2., 'y': 1.5})
+        self.assertEqual(chained, ['y', 'x'])
+        self.assertEqual([ids[k] for k in rows], ['a'])
+        rows, chained = script.bridge_model(times, ids, components, 'main', 1., 3, {})
+        self.assertEqual([ids[k] for k in rows], ['a', 'b', 'c']); self.assertEqual(chained, [])
+
+    def test_bridges_are_checked_nearest_to_placed_frames_first(self):
+        order = load_script().bridge_order({'p': 0., 'q': 2.5, 'r': 4.5, 's': 9.}, np.array([5., 6.]))
+        self.assertEqual(order, ['r', 'q', 's', 'p'])
+
     def test_rejected_bridge_keeps_camera_but_no_geometry(self):
         script = load_script()
         reference = [dict(fitness=.6, inlier_rmse=.03), dict(fitness=.6, inlier_rmse=.03)]
