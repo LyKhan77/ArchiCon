@@ -17,6 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 CHECKPOINT = dict(repo='robbyant/lingbot-map', file='lingbot-map-long.pt',
                   revision='e8984048a940fbdfa19909f8cc0c0ad834c1ee5a', size_bytes=4632303465)
+# Longest keyframe interval the OOM loop goes to. Measured on lantai2 (381 frames): 16 fits in 10 GiB and places as well
+# as 8. A smaller KV window instead cut junction agreement from 73% to 7-35%, so the window stays at 64.
+MAX_INTERVAL = 16
 
 
 def workspace(name, *, exists=True):
@@ -29,6 +32,11 @@ def workspace(name, *, exists=True):
 def memory_fraction(budget_gib, total_bytes):
     """Share of the device the PyTorch allocator may reserve: the GPU budget, never more than the whole device."""
     return min(1.0, budget_gib * 1024 ** 3 / total_bytes)
+
+
+def next_interval(keyframe_interval):
+    """Keyframe interval after a CUDA OOM (upstream memory lever: fewer frames in the KV cache), or None when none is left."""
+    return keyframe_interval * 2 if keyframe_interval < MAX_INTERVAL else None
 
 
 def infer(args):
@@ -106,10 +114,10 @@ def infer(args):
             attempts.append(dict(attention=attention, keyframe_interval=keyframe_interval, result='cuda_oom',
                                  gpu_peak_reserved_gib=round(torch.cuda.max_memory_reserved() / 1024**3, 2)))
             predictions = None; model.clean_kv_cache()
-            if keyframe_interval >= 8:
+            if next_interval(keyframe_interval) is None:
                 (out / 'report.json').write_text(json.dumps(dict(stage='lingbot_pilot_infer', status='failed', attempts=attempts), indent=2) + '\n')
                 raise
-            keyframe_interval *= 2
+            keyframe_interval = next_interval(keyframe_interval)
         except Exception as exc:
             if attention != 'flashinfer':
                 raise

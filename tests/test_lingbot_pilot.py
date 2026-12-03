@@ -41,6 +41,11 @@ class LingbotPilotMapTests(unittest.TestCase):
         self.assertAlmostEqual(module.memory_fraction(14, 16 * gib), .875)
         self.assertEqual(module.memory_fraction(40, 16 * gib), 1.0)
 
+    def test_oom_doubles_the_keyframe_interval_up_to_16(self):
+        module = pilot()
+        self.assertEqual(module.next_interval(8), 16)
+        self.assertIsNone(module.next_interval(16))
+
     def test_unproject_inverts_projection(self):
         module = pilot()
         K = np.array([[[100., 0, 4], [0, 100., 3], [0, 0, 1]]])
