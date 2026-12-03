@@ -30,6 +30,16 @@ class LingbotCentresTests(unittest.TestCase):
         np.testing.assert_allclose(centres['source_000020'], [4, 5, 6])
 
 
+class PlacementGateTests(unittest.TestCase):
+    def test_junctions_must_agree_half_as_well_as_consecutive_frames(self):
+        consistent = load_script().placement_consistent
+        def after(junction, pairs=40):
+            return dict(sequence=dict(gap1=dict(within_5pct=.96)), junction=dict(pairs=pairs, within_5pct=junction))
+        self.assertTrue(consistent(after(.73)))
+        self.assertFalse(consistent(after(.17)))
+        self.assertTrue(consistent(after(None, pairs=0)))  # one component: no junction to check
+
+
 class PlanEdgesTests(unittest.TestCase):
     def test_odometry_within_component_junctions_across_and_loops_from_revisits(self):
         # Frames in time order: main segs 0,1 then interleaved a/b (segs 2,3), then main seg 4 again.

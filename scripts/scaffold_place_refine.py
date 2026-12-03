@@ -23,6 +23,20 @@ from room_reconstruction.depth_consistency import find_revisits, pair_agreement,
 from room_reconstruction.scaffold import place_components, split_segments, transform_frame  # noqa: E402
 from scaffold_scale_experiment import load_depth_run, revisit_summary  # noqa: E402
 
+JUNCTION_FRACTION = .5  # where components meet, depth agrees at least half as often as between consecutive frames
+
+
+def placement_consistent(after):
+    """Run-level gate on the refined placement: components meet as consistently as the job's own frame-to-frame depth.
+
+    Each component's Sim3 gate is relative to the root fit, so a LingBot run that fits COLMAP worse everywhere loosens
+    it; this gate catches that (lantai3 at keyframe interval 16: junction agreement 17% against 96% between frames).
+    """
+    junction = after['junction']
+    if not junction['pairs']:
+        return True
+    return junction['within_5pct'] >= JUNCTION_FRACTION * after['sequence']['gap1']['within_5pct']
+
 
 def centre(w2c):
     E = np.asarray(w2c, float)[:3]
@@ -348,10 +362,13 @@ def main(argv=None):
                                  second_chance=verdicts),
                   frames_placed=len(frames['frame_ids']), frames_total=total, revisit_pairs=len(pairs),
                   cross_component_pairs=sum(labels[i] != labels[j] for i, j in pairs),
-                  edges=edges, before=before, after=after, elapsed_seconds=round(time.monotonic() - started, 1),
+                  edges=edges, before=before, after=after, placement_consistent=placement_consistent(after), elapsed_seconds=round(time.monotonic() - started, 1),
                   peak_rss_gib=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 ** 2, 2))
     out = next_run_dir(ROOT / 'outputs/experiments/lingbot-scaffold' / args.job)
     (out / 'report.json').write_text(json.dumps(report, indent=1, default=float))
+    if not report['placement_consistent']:  # report kept as evidence; no poses, so no later stage can use them
+        raise SystemExit(f'Placement inconsistent: junction agreement {after["junction"]["within_5pct"]:.1%} '
+                         f'below {JUNCTION_FRACTION:.0%} of consecutive frames ({after["sequence"]["gap1"]["within_5pct"]:.1%}); see {out.relative_to(ROOT)}')
     np.savez(out / 'poses.npz', frame_ids=np.array(frames['frame_ids']), w2c_refined=refined, depth_scale=frames['scale'],
              component=labels, segment=segments)
     print(out.relative_to(ROOT))
