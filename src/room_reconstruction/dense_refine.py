@@ -40,13 +40,20 @@ def register_segments(source, target, max_distance, device, score_distance=None,
     import open3d as o3d
     reg = o3d.t.pipelines.registration
     dev = o3d.core.Device(device)
-    result = reg.multi_scale_icp(
-        source.to(dev), target.to(dev),
-        o3d.utility.DoubleVector([max_distance / 2, max_distance / 4]),
-        [reg.ICPConvergenceCriteria(relative_fitness=1e-6, relative_rmse=1e-6, max_iteration=50)] * 2,
-        o3d.utility.DoubleVector([max_distance, max_distance / 2]),
-        o3d.core.Tensor(np.eye(4) if init is None else np.asarray(init, float), o3d.core.float64),
-        reg.TransformationEstimationPointToPlane())
+    start = np.eye(4) if init is None else np.asarray(init, float)
+    try:
+        result = reg.multi_scale_icp(
+            source.to(dev), target.to(dev),
+            o3d.utility.DoubleVector([max_distance / 2, max_distance / 4]),
+            [reg.ICPConvergenceCriteria(relative_fitness=1e-6, relative_rmse=1e-6, max_iteration=50)] * 2,
+            o3d.utility.DoubleVector([max_distance, max_distance / 2]),
+            o3d.core.Tensor(start, o3d.core.float64),
+            reg.TransformationEstimationPointToPlane())
+    except RuntimeError as exc:
+        # Overlap that does not constrain all six degrees of freedom (e.g. one flat patch): no edge, not a crash.
+        if 'Singular 6x6' not in str(exc):
+            raise
+        return dict(fitness=0.0, inlier_rmse=0.0, information=np.zeros((6, 6)), transform=start)
     transform = result.transformation.cpu().numpy()
     scored = _score(source.to(dev), target.to(dev), (score_distance or max_distance) / 2, transform)
     return dict(scored, transform=transform)

@@ -52,6 +52,15 @@ class DenseRefineTests(unittest.TestCase):
         np.testing.assert_allclose(result['transform'] @ T, np.eye(4), atol=5e-3)
         self.assertGreater(result['fitness'], .9)
 
+    def test_register_segments_on_a_single_plane_is_a_failed_edge_not_a_crash(self):
+        # Point-to-plane ICP on one flat patch leaves the in-plane motion free: Open3D finds the 6x6 system singular.
+        from room_reconstruction.dense_refine import register_segments
+        rng = np.random.default_rng(0)
+        plane = np.c_[rng.uniform(0, 1, (2000, 2)), np.zeros(2000)]
+        result = register_segments(self.cloud(plane + [0, 0, .01]), self.cloud(plane), max_distance=.15, device=self.device)
+        self.assertEqual(result['fitness'], 0.0)
+        np.testing.assert_allclose(result['transform'], np.eye(4))
+
     def test_register_segments_scores_at_the_requested_distance(self):
         from room_reconstruction.dense_refine import register_segments
         reg = self.o3d.t.pipelines.registration
