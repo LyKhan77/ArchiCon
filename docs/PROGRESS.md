@@ -1,5 +1,53 @@
 # Progres eksekusi — 26 Oktober 2026
 
+### Hardening: LingBot GPU budget, memory lever, placement gate — 3 December 2026
+
+**GPU budget enforced** (`0acb7e1`).
+- The allocator is now capped at the budget share of the device, as in the DA3 smoke.
+- Before this change, `infer-003` peaked at 15.03 GiB, over the 14 GiB budget; this was only reported.
+- Lantai2 (381 frames, interval 8) now stops at 14.01 GiB with an OOM (`infer-004`).
+
+**Memory levers, measured on lantai2 (381 frames).** Phase 2 placement uses the current code; `phase2-007` reproduces `phase2-002` exactly.
+
+| LingBot run | Attention / interval / KV window | GPU peak | Components accepted | Junction agreement (within 5%) | Revisit |
+|---|---|---|---|---|---|
+| `infer-003` | SDPA / 8 / 64 | 15.03 GiB (over budget) | 3/4 | 73.1% | 75.6% |
+| `infer-008` | FlashInfer / 2 / 16 | 13.39 GiB | 4/4 | 34.6% | 67.9% |
+| `infer-009` | SDPA / 8 / 32 | 12.15 GiB | 3/4 | 7.0% | 90.6% |
+| `infer-010` | SDPA / 16 / 64 | 9.98 GiB | 4/4 | 82.1% | 87.4% |
+
+- FlashInfer preallocates its paged cache for the window. At window 64 it fails at 13.68 GiB at every interval (`infer-005`).
+- A smaller KV window fits the budget but breaks placement. The window lever (`3f2bb2a`) was reverted (`cb7ac9f`).
+- Kept lever (`52ea2ee`): on OOM the keyframe interval doubles from 8 up to 16. `infer-011` hit the OOM at 8 and finished at 16, peak 9.98 GiB.
+
+**Lantai2 at interval 16** (`phase2-008`, `phase3-006`; not delivered — the user's tour stays `phase3-005`):
+
+| Measure | `phase3-005` | `phase3-006` |
+|---|---|---|
+| Worlds | 2 | 1 (`component_002` joined) |
+| Second surface at fixed limits | 0.43% within 0.19 m; 2.7% at 0.19–0.6 m | same |
+| Holes, frames 357–372 (p90) | 10.1% | 4.2% |
+| Holes, frames 1–20 (p90) | 3.2% | 9.2% |
+| Top-down coverage | 29.85% + 5.55% (separate area) | 31.0% |
+
+**Lantai3 at interval 16** (`infer-005`, `phase2-009`).
+- All 5 components are accepted, but junction agreement falls from 77.6% to 17.2%.
+- The Sim3 gate is relative to the root fit, and the root fit loosened (0.014 to 0.030).
+- New run-level gate (`b7dbb17`): junction agreement within 5% must be at least 0.5 × the job's consecutive-frame agreement.
+  - Good runs have a ratio of 0.76–0.87: workshop 0.87, lantai3 0.80, lantai2 0.76, lantai2 at interval 16 0.85.
+  - Bad runs have a ratio of 0.07–0.36.
+  - `phase2-010` is rejected with "Placement inconsistent: junction agreement 17.2% below 50% of consecutive frames (95.7%)". No poses are written.
+  - Lantai2 at interval 16 (`phase2-009`) passes.
+
+**Other changes.**
+- Registration whose ICP system is singular is now a failed edge, not a crash (`a59f0eb`). Before, the SDPA window-32 placement crashed with Open3D "Singular 6x6".
+- The bridge model size comes from the root S06 report, `backend.multiview_neighbors` (`20f295f`). It defaults to 8 for older reports such as `lantai2-pt1-e2`.
+- `docs/TECHSTACK.md` lists LingBot-Map: runtime, revision, Apache-2.0 licence and the memory rules.
+
+**Tests.**
+- The local suite passes, and so do the scaffold, LingBot and dense-refine modules on the server.
+- The full server suite in one process has 6 failures and 4 errors. These are import-order checks that fail the same way without these changes.
+
 ### Blind test: `workshop.MOV` (job `workshop-sc1`), no tuning — 3 December 2026
 
 **Run.**

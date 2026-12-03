@@ -35,6 +35,7 @@ Dashboard memerlukan backend lokal yang aktif. **Room tour hasil ekspor** adalah
 | Audit video | FFmpeg/ffprobe, OpenCV, NumPy | Metadata/durasi/PTS/rotasi, sharpness, normalized inter-frame motion, uniform/adaptive keyframe selection dan contact sheet; [ingestion.py](../src/room_reconstruction/ingestion.py) |
 | Kamera | PyCOLMAP 4.2.1, CPU SIFT, sequential/exhaustive matching, optional loop closure, incremental SfM/bundle adjustment, undistortion | Pose dan intrinsics per komponen; [reconstruct_full_cameras.py](../scripts/reconstruct_full_cameras.py) |
 | Depth | Depth Anything 3 LARGE, PyTorch/CUDA, NumPy float32 | Inference per window dengan kamera terverifikasi; [run_full_depth.py](../scripts/run_full_depth.py), [full_take.py](../src/room_reconstruction/full_take.py) |
+| Lintasan global (eksperimen) | LingBot-Map V1 (`lingbot-map-long.pt`), PyTorch/CUDA, SDPA | Satu lintasan kontinu untuk semua keyframe; scaffold menempatkan komponen COLMAP, mengisi frame yang hilang dengan DA3 dan memfusi satu mesh. Masih branch `exp/lingbot-scaffold`, belum stage pipeline; [lingbot_pilot.py](../scripts/lingbot_pilot.py), `scripts/scaffold_*.py` |
 | Mask orang | TorchVision SSDLite320 MobileNetV3 Large COCO, CPU | Bounding box orang + anotasi per-frame yang terikat image hash; [build_full_surface.py](../scripts/build_full_surface.py) |
 | Filtering | NumPy, OpenCV, modul proyek | Validity/confidence, diskontinuitas depth, mask, occlusion dan multi-view consistency; [filtering.py](../src/room_reconstruction/filtering.py) |
 | Mesh | Open3D 0.19.0 CPU `ScalableTSDFVolume`, Trimesh 5.1.1 | Integrasi depth, triangle mesh, PLY/GLB dan transform display; [meshing.py](../src/room_reconstruction/meshing.py) |
@@ -56,6 +57,7 @@ Tidak ada database, message broker, frontend framework atau layanan cloud wajib.
 | Server `.venv` | Audit, kamera dan worker | Python 3.12; PyYAML 6.0.3, NumPy 2.5.4, OpenCV headless 4.14.0.94, PyCOLMAP 4.2.1 CPU |
 | Server `.venv-inference` | DA3 | PyTorch 2.11.0+cu130, torchvision 0.26.0, xformers 0.0.35, NumPy 1.26.4; source DA3 vendor lokal |
 | Server `.venv-geometry` | Mask, filtering, TSDF, render dan ekspor | Runtime terpisah dari audit/inference; NumPy 1.26.4, Open3D 0.19.0, Trimesh 5.1.1; TorchVision untuk detektor CPU |
+| Server `.venv-lingbot` | LingBot-Map (eksperimen scaffold) | Python 3.11.15, PyTorch 2.8.0+cu128, NumPy 2.4.6; source vendor `vendor/lingbot-map` commit `0d9b790` |
 | Node/npm lokal | Build HTML dan browser QA | Dependency web terikat [package.json](../web/package.json) dan [package-lock.json](../web/package-lock.json) |
 
 Pin langsung: [audit requirements](../environments/audit.requirements.txt), [camera requirements](../environments/camera.requirements.txt), [geometry requirements](../environments/geometry.requirements.txt). Runtime inference/geometry dibuat dari runtime yang tersedia dan masih memiliki ketergantungan package sistem/user; **bukan environment hermetik dengan lock transitive lengkap**. Detail bootstrap dan batas reproduksi: [environments/README.md](../environments/README.md). Pin proyek tidak diperbarui pada pekerjaan dokumentasi ini.
@@ -65,6 +67,7 @@ Open3D 0.19 dipertahankan karena fixture TSDF float32 pada eksperimen proyek gag
 ## 4. Model dan parameter pipeline
 
 - Model aktif: `depth-anything/DA3-LARGE`, revision `c54c26b16ec04d218e8d584ecf4bce082a9fcc20`, bobot lokal `model.safetensors` 1.643.843.860 byte. Registry: [configs/models.yaml](../configs/models.yaml). Source DA3 berasal dari vendor server; run merekam source/API/weights hashes.
+- Model eksperimen scaffold: `robbyant/lingbot-map`, file `lingbot-map-long.pt`, revision `e8984048a940fbdfa19909f8cc0c0ad834c1ee5a`, 4.632.303.465 byte; kode dan bobot berlisensi Apache-2.0. Input `crop` 518×518, mode streaming, attention SDPA, KV window 64. Skala relatif dan intrinsics prediksi; COLMAP tetap sumber pose lokal dan DA3 sumber depth.
 - Inference memakai `w2c` dan intrinsics dari kamera undistorted, `align_to_input_ext_scale=True`, `infer_gs=False`, referensi `first`, window maksimal 16 view/stride 12, process resolution 504. Hasil tetap optical-axis Z-depth dalam unit scene relatif; resolusi output mengikuti rasio gambar dan resize model.
 - Sampling default memakai base 2 keyframe/detik dan adaptive 4 keyframe/detik pada interval dengan normalized inter-frame motion di atas threshold 0,03. Semua frame tetap berasal dari video asli; frame sintetis tidak dibuat. Kapasitas frame dihitung dari durasi dan high-motion rate; angka 302 khusus video acuan, bukan konstanta untuk semua rekaman.
 - Profil room-tour memakai sequential overlap 32. Loop closure bersifat optional dan hanya aman bila `vocab_tree_path` menunjuk ke vocabulary tree lokal; pipeline offline tidak mengunduh asset. Matcher `auto` tetap tersedia: exhaustive untuk ≤400 keyframe aktual, sequential di atasnya. Kesuksesan matching/registrasi tetap bergantung pada rekaman; sampling lebih rapat tidak memulihkan frame yang sudah blur.
@@ -90,6 +93,7 @@ Server yang telah diaudit memiliki dua RTX 5080; pipeline hanya memakai satu UUI
 | Process tree host RSS | Target maksimum 6 GiB |
 | Memori proses GPU | Target maksimum 14 GiB |
 | PyTorch allocator | Cap sekitar 12 GiB |
+| LingBot-Map (eksperimen) | Allocator dibatasi ke budget 14 GiB. Saat OOM, keyframe interval naik 8 → 16; di atas itu run gagal. KV window tetap 64 karena window lebih kecil menurunkan kecocokan sambungan dari 73% ke 7–35%. Placement ditolak bila kecocokan sambungan < 50% kecocokan frame berurutan |
 | CPU / workers | 4 thread / 2 workers |
 
 Ketersediaan RAM/GPU berubah; angka audit lama bukan status live atau reservasi. Resource wait menunggu tindakan/resume, tidak melonggarkan batas diam-diam. Satu controller dashboard aktif memakai kernel lock yang diwariskan ke child; browser/backend dapat ditutup tanpa menghentikan controller/worker. Kontrak lock saat ini memakai `fcntl`, cocok untuk macOS/Linux yang digunakan proyek.
