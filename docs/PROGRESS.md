@@ -1,5 +1,34 @@
 # Progres eksekusi — 26 Oktober 2026
 
+### Phase 3e: gap frames of rejected components become bridges; chained bridge model (`27b5cdb`) — 3 December 2026
+
+**From the user's review** (lantai3 `phase3-009`, lantai2 `phase3-004`):
+- The holes left were where only bridge frames, or only a rejected component, saw the space:
+  - the lantai3 entrance (tour frames 1–10);
+  - lantai3 frames 238–246 (only in `component_003`);
+  - lantai2 frames 356–361 (only in `component_002`).
+- Frames of a rejected component were never bridged, because they had S05 depth. They stayed as LingBot cameras without depth.
+- The entrance bridges were checked only against the 8 nearest placed frames, which barely see the entrance, so 5 of 10 were rejected.
+
+**Change.** Both rules are adaptive: no per-job values.
+- Bridge frames are the LingBot frames that no *accepted* component placed (`bridge_frames`).
+- Bridges are checked nearest-to-placed first. A bridge's model is the `MODEL_NEIGHBOURS` frames nearest in time among the placed frames and the bridges accepted so far (`bridge_order`, `bridge_model`).
+- The gate's reference stays the placed frames' own agreement.
+
+Visible holes below are the share of rays (stride 8) that hit no mesh, over every tour camera (placed, bridge and LingBot). This is a different set from the placed-camera figure in the previous section.
+
+| Job | Run | Bridges accepted | Visible holes, all cameras (median / p90) | Range | Range before → after (median / p90) | Floaters | Stacking | Top-down coverage |
+|---|---|---|---|---|---|---|---|---|
+| lantai3 | `phase3-009` → **`phase3-010`** (`bridge-005`) | 8/20 → 17/27 | 0.8% / 8.5% → 0.7% / 8.0% | frames 1–10 | 26% / 47% → **10.5% / 17%** | 2.45% / 10.2% (unchanged) | 0.38% → 0.36% | 32.8% → 33.2% |
+| | | | | frames 238–253 | 33% / 61% → 29% / 58% | | | |
+| lantai2 | `phase3-004` → **`phase3-005`** (`bridge-004`) | 2/6 → 10/12 | 0.3% / 3.0% (unchanged) | frames 357–372 | 2.7% / 83% → **3.0% / 10%** | 3.9% / 49% (unchanged) | 0.41% | 29.3% → 29.9% |
+
+**Reading.**
+- The lantai2 gap is closed by bridges.
+- The lantai3 entrance holes are more than halved.
+- The lantai3 `component_003` gap improves only a little: most of its bridges fail the gate (fitness 0–0.37 against 0.7–0.9 for the accepted ones). The gate held.
+- Tours: `lantai3-pt1-baseline2/phase3-010/tour-001.html` (88.6 MiB) and `lantai2-pt1-e2/phase3-005/tour-001.html` (60.1 MiB).
+
 ### Second chance for components that failed placement (`0ae6f58`, `69c1ff2`)
 
 **Method.**
