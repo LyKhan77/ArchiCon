@@ -1,5 +1,44 @@
 # Progres eksekusi — 26 Oktober 2026
 
+### Blind test: `workshop.MOV` (job `workshop-sc1`), no tuning — 3 December 2026
+
+**Run.**
+- Input: `raw_videos/workshop.MOV`, 69 s, 1920×1080 at 59.94 fps, 167 audited frames.
+- Settings and code:
+  - The default `configs/pipeline.yaml` was used unchanged.
+  - The continuity loop check was answered `rejected`: the scaffold places the baseline components, and the loop merge is what stacked layers before.
+  - The scaffold code is at `c075347`, with no new code and no per-job values.
+- Baseline COLMAP gave 3 areas, with 148 of 167 frames registered.
+
+**Scaffold stages.**
+- LingBot `infer-001`: 167 frames in 24.6 s, GPU peak 8.98 GiB (within the 14 GiB budget).
+- `phase2-001`:
+  - all 3 components were accepted (Sim3 rms_rel 0.026 `main`, 0.023 `component_001`, 0.007 `component_002`);
+  - 5/5 junctions and 10/15 loops were kept;
+  - reach is 0.744 m.
+- `bridge-001`: 19 frames COLMAP missed, in one run (tour frames 111–129). 8 were accepted (fitness 0.51–1.0); 11 failed the gate.
+- `phase3-001`: the S06 parameters follow this larger room, giving voxel 4.1 cm and sdf_trunc 33 cm.
+
+| Measure | Baseline (`main` / `component_001` / `component_002`) | Scaffold `phase3-001` |
+|---|---|---|
+| Worlds in the tour | 3 | **1** (148 placed + 19 bridge cameras) |
+| Stacking | 0.55% / 0.33% / 0.03% | 0.35% (control 0.34%) |
+| Visible holes, all cameras (median / p90) | — | 0.1% / 0.4%; worst block (frames 120–136, bridges) 0.4% / 1.2% |
+| Floaters (median / p90) | — | 1.95% / 15.9% (control 3.2% / 17.0%) |
+| Control covered within 2 voxels | — | 90.5%; top-down columns lost 0.6% |
+| Mean RGB | 0.475 / 0.472 / 0.435 (`main`) | 0.457 / 0.452 / 0.408 |
+
+**Tour.**
+- `tour-001` at divisor 757 is 41.9 MiB.
+- `divisor_for_budget` gives 1111.6, and `tour-002` is 46.0 MiB.
+- Detail is bound by the fusion voxel (4.1 cm), not the HTML budget.
+
+**Reading.**
+- Without tuning, the three baseline areas join into one world, and every audited frame is in the tour.
+- Stacking is at the control level.
+- Quality is unassessed; the user's visual review is pending.
+- Tour: `workshop-sc1/phase3-001/tour-002.html`.
+
 ### Phase 3e: gap frames of rejected components become bridges; chained bridge model (`27b5cdb`) — 3 December 2026
 
 **From the user's review** (lantai3 `phase3-009`, lantai2 `phase3-004`):
