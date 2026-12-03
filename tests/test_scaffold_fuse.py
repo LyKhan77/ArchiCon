@@ -47,6 +47,12 @@ class FuseHelperTests(unittest.TestCase):
         self.assertEqual(components[rows[0]], 'main')
         self.assertEqual(components[rows[2]], 'component_001')  # the larger non-root component
 
+    def test_bridge_model_size_follows_the_root_surface_run(self):
+        script = load_script()
+        self.assertEqual(script.model_neighbours({'backend': {'multiview_neighbors': 5}}), 5)
+        # Older S06 reports do not record it: the pipeline default applies.
+        self.assertEqual(script.model_neighbours({'backend': {}}), 8)
+
     def test_accepted_bridges_join_the_model_nearest_in_time(self):
         script = load_script()
         ids, components, times = ['a', 'b', 'c', 'd'], ['main'] * 4, np.array([5., 6., 7., 8.])

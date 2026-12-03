@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src')); sys.path.insert(0, str(ROOT / 'scripts'))
 
 SAMPLE_STRIDE = 4      # ownership samples every 4th pixel, as the Phase 2 clouds
-MODEL_NEIGHBOURS = 8   # placed frames nearest in time that form a bridge's model (S06 multiview_neighbors)
+DEFAULT_NEIGHBOURS = 8  # pipeline multiview_neighbors default, for older S06 reports that do not record it
 
 
 def point_quality(depth, conf, consistency, median_conf, median_depth):
@@ -66,6 +66,11 @@ def bridge_model_rows(times, ids, components, root, t, count):
         elif rank > (components[best[ids[k]]] == root, sizes[components[best[ids[k]]]]):
             best[ids[k]] = k
     return sorted(best.values(), key=lambda k: (times[k], k))
+
+
+def model_neighbours(surface_report):
+    """Frames nearest in time that form a bridge's model: the multiview_neighbors the root S06 run fused with."""
+    return int(surface_report.get('backend', {}).get('multiview_neighbors', DEFAULT_NEIGHBOURS))
 
 
 def bridge_order(bridge_times, placed_times):
@@ -256,6 +261,7 @@ def main(argv=None):
     stages = json.loads((directory / 'stages.json').read_text())
     parameters = json.loads((passed_run(stages, 'S06_surface_' + root) / 'parameters.json').read_text())['parameters']
     tsdf = {key: parameters[key] for key in ('voxel_length', 'sdf_trunc', 'depth_trunc')}
+    neighbours = model_neighbours(json.loads((passed_run(stages, 'S06_surface_' + root) / 'report.json').read_text()))
     within, gap1_error = consistency(frames)
     # A second layer within the TSDF truncation is averaged into one surface (as in control), so only layers further
     # off than sdf_trunc, up to the Phase 2 reach, are dropped; a gap-1 tolerance (~7 mm) against ~6 cm DA3 revisit
@@ -279,7 +285,7 @@ def main(argv=None):
         for fid in bridge_order({f: plan['times'][f] for f in artifacts}, times):
             with np.load(bridge_dir / artifacts[fid]['file']) as z:
                 bridge = dict(depth=z['depth'], conf=z['conf'], processed_rgb=z['processed_rgb'], K=z['K'], w2c=full(z['w2c']))
-            near = bridge_model_rows(times, frames.ids, frames.components, root, plan['times'][fid], MODEL_NEIGHBOURS)
+            near = bridge_model_rows(times, frames.ids, frames.components, root, plan['times'][fid], neighbours)
             loaded = {k: frames.load(k) for k in near}
             def cloud(keys):
                 # Lists, not stacks: components may have different DA3 grids.
@@ -287,7 +293,7 @@ def main(argv=None):
                                     [loaded[k]['w2c'] for k in keys], voxel, device)
             # The gate's reference stays the placed frames' own agreement; only the model gains accepted bridges.
             reference = [identity_edge(cloud([k]), cloud([j for j in near if j != k]), max_distance, device) for k in near[:2]]
-            rows, chained = bridge_model(times, frames.ids, frames.components, root, plan['times'][fid], MODEL_NEIGHBOURS, chain)
+            rows, chained = bridge_model(times, frames.ids, frames.components, root, plan['times'][fid], neighbours, chain)
             members = [loaded[k] for k in rows] + [bridges[f][1] for f in chained]
             model = frames_cloud([m['depth'] for m in members], [m['K'] for m in members], [m['w2c'] for m in members],
                                  voxel, device)
@@ -440,7 +446,7 @@ def main(argv=None):
                   ownership=dict(owned_report, masked_pixels_per_segment={str(k): dict(kept_candidates=v[0], masked=v[1],
                                                                                         fraction=round(v[1] / max(v[0], 1), 4))
                                                                           for k, v in sorted(masked.items())}),
-                  bridges=bridge_rows, bridges_accepted=sum(r['accepted'] for r in bridge_rows), meshes=mesh_report,
+                  bridges=bridge_rows, model_neighbours=neighbours, bridges_accepted=sum(r['accepted'] for r in bridge_rows), meshes=mesh_report,
                   stacking_limit=max_distance, baseline_coverage_triangles=baseline,
                   baseline_root_mean_rgb=np.asarray(root_mesh.vertex_colors).mean(0).round(4).tolist(),
                   cameras=dict(total=len(records), **{s: sum(r['source'] == s for r in records) for s in ('placed', 'bridge', 'lingbot')}),
