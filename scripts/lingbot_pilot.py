@@ -7,6 +7,7 @@ Outputs are written to a new folder and never overwrite earlier results.
 """
 import argparse
 import fcntl
+import gc
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 CHECKPOINT = dict(repo='robbyant/lingbot-map', file='lingbot-map-long.pt',
                   revision='e8984048a940fbdfa19909f8cc0c0ad834c1ee5a', size_bytes=4632303465)
+WINDOW, MIN_WINDOW = 64, 16  # KV cache sliding window: upstream default, smallest the OOM loop goes to
 
 
 def workspace(name, *, exists=True):
@@ -29,6 +31,20 @@ def workspace(name, *, exists=True):
 def memory_fraction(budget_gib, total_bytes):
     """Share of the device the PyTorch allocator may reserve: the GPU budget, never more than the whole device."""
     return min(1.0, budget_gib * 1024 ** 3 / total_bytes)
+
+
+def next_lever(attention, keyframe_interval, window):
+    """Next (keyframe interval, KV window) after a CUDA OOM, or None when no lever is left.
+
+    SDPA memory grows with the frames held in the KV cache, so the keyframe interval doubles first (upstream lever, up
+    to 8). FlashInfer preallocates its paged cache for the window, so there only a smaller window helps. The window
+    bounds memory for any video length; it halves down to MIN_WINDOW.
+    """
+    if attention == 'sdpa' and keyframe_interval < 8:
+        return keyframe_interval * 2, window
+    if window > MIN_WINDOW:
+        return keyframe_interval, window // 2
+    return None
 
 
 def infer(args):
@@ -73,19 +89,19 @@ def infer(args):
     keyframe_interval = args.keyframe_interval or (1 if count <= 320 else (count + 319) // 320)
     attempts = []
     device = torch.device('cuda')
-    # Budget guard, as in smoke_da3: allocations past the budget raise OOM, handled by the keyframe loop below.
+    # Budget guard, as in smoke_da3: allocations past the budget raise OOM, handled by the lever loop below.
     torch.cuda.set_per_process_memory_fraction(memory_fraction(args.budget_gib, torch.cuda.get_device_properties(0).total_memory), 0)
     dtype = torch.bfloat16 if torch.cuda.get_device_capability()[0] >= 8 else torch.float16
 
     def build(use_sdpa):
         options = argparse.Namespace(mode='streaming', image_size=518, patch_size=14, enable_3d_rope=True, max_frame_num=1024,
-                                     kv_cache_sliding_window=64, num_scale_frames=8, use_sdpa=use_sdpa,
+                                     kv_cache_sliding_window=window, num_scale_frames=8, use_sdpa=use_sdpa,
                                      camera_num_iterations=4, model_path=checkpoint)
         built = demo.load_model(options, device)
         built.aggregator = built.aggregator.to(dtype=dtype)
         return built
     # FlashInfer (upstream default, paged KV cache) when it works on this GPU; otherwise PyTorch SDPA.
-    attention = 'flashinfer'
+    attention, window = 'flashinfer', WINDOW
     try:
         if args.attention == 'sdpa':
             raise RuntimeError('SDPA requested')
@@ -94,7 +110,10 @@ def infer(args):
     except Exception as exc:
         attempts.append(dict(attention='flashinfer', result='unavailable', reason=str(exc)[:300]))
         attention = 'sdpa'; model = build(True)
+    rebuild = False
     while True:
+        if rebuild:  # outside the except block, once the failed attempt's tensors are released
+            del model; gc.collect(); torch.cuda.empty_cache(); model = build(attention == 'sdpa'); rebuild = False
         torch.cuda.empty_cache(); torch.cuda.reset_peak_memory_stats(); start = time.monotonic()
         try:
             # Images stay on CPU; the model moves one frame at a time.
@@ -103,13 +122,15 @@ def infer(args):
                                                         output_device=torch.device('cpu'))
             break
         except torch.OutOfMemoryError:
-            attempts.append(dict(attention=attention, keyframe_interval=keyframe_interval, result='cuda_oom',
+            attempts.append(dict(attention=attention, keyframe_interval=keyframe_interval, kv_window=window, result='cuda_oom',
                                  gpu_peak_reserved_gib=round(torch.cuda.max_memory_reserved() / 1024**3, 2)))
             predictions = None; model.clean_kv_cache()
-            if keyframe_interval >= 8:
+            lever = next_lever(attention, keyframe_interval, window)
+            if lever is None:
                 (out / 'report.json').write_text(json.dumps(dict(stage='lingbot_pilot_infer', status='failed', attempts=attempts), indent=2) + '\n')
                 raise
-            keyframe_interval *= 2
+            keyframe_interval, smaller = lever
+            rebuild, window = smaller != window, smaller  # the window is fixed when the model is built
         except Exception as exc:
             if attention != 'flashinfer':
                 raise
@@ -130,7 +151,7 @@ def infer(args):
     arrays['names'] = np.array([Path(p).name for p in paths])
     np.savez(out / 'predictions.npz', **arrays)
     report = dict(stage='lingbot_pilot_infer', checkpoint=CHECKPOINT, frames=args.frames, frame_count=count,
-                  image_size=list(rgb.shape[1:3]), mode='streaming', keyframe_interval=keyframe_interval, oom_attempts=attempts, dtype=str(dtype),
+                  image_size=list(rgb.shape[1:3]), mode='streaming', keyframe_interval=keyframe_interval, kv_cache_sliding_window=window, oom_attempts=attempts, dtype=str(dtype),
                   attention=attention, preprocess=args.preprocess, rotated_clockwise_90=rotated, source_size=[width, height], inference_seconds=round(seconds, 1), gpu_peak_reserved_gib=round(peak, 2),
                   gpu_budget_gib=args.budget_gib, within_budget=peak <= args.budget_gib,
                   scale='arbitrary (not metric)', intrinsics='predicted', saved=sorted(arrays))

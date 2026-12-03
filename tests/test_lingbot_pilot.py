@@ -41,6 +41,14 @@ class LingbotPilotMapTests(unittest.TestCase):
         self.assertAlmostEqual(module.memory_fraction(14, 16 * gib), .875)
         self.assertEqual(module.memory_fraction(40, 16 * gib), 1.0)
 
+    def test_memory_levers_keyframes_first_then_kv_window(self):
+        module = pilot()
+        self.assertEqual(module.next_lever('sdpa', 4, 64), (8, 64))
+        self.assertEqual(module.next_lever('sdpa', 8, 64), (8, 32))
+        # FlashInfer preallocates its paged cache for the window: a longer keyframe interval does not shrink it.
+        self.assertEqual(module.next_lever('flashinfer', 2, 64), (2, 32))
+        self.assertIsNone(module.next_lever('sdpa', 8, 16))
+
     def test_unproject_inverts_projection(self):
         module = pilot()
         K = np.array([[[100., 0, 4], [0, 100., 3], [0, 0, 1]]])
