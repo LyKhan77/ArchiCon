@@ -37,6 +37,15 @@ class TourConfigTests(unittest.TestCase):
         self.assertNotIn('terpisah gagal', ' '.join(config['limitations']))
         self.assertEqual(config['viewer_voxel_divisor'], 700.)
 
+    def test_path_breaks_are_named_in_the_limitations_not_hidden(self):
+        bundle = dict(components=[dict(id='main')], coverage={})
+        scaffold = dict(id='scaffold', source_component_ids=['main'])
+        breaks = [dict(frames=['x', 'y'], numbers=[357, 358], times=[95.1, 96.0], step=1.36, bound=.57)]
+        config = load_script().tour_config(dict(input_video='v.MOV'), 'job', scaffold, bundle, 700., breaks)
+        self.assertIn('Jalur tidak pasti antara frame 357 dan 358 (95.1–96.0 s).', config['limitations'])
+        plain = load_script().tour_config(dict(input_video='v.MOV'), 'job', scaffold, bundle, 700.)
+        self.assertFalse(any('Jalur tidak pasti' in line for line in plain['limitations']))
+
 
 if __name__ == '__main__':
     unittest.main()

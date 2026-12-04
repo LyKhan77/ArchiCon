@@ -128,6 +128,11 @@ class PathTests(unittest.TestCase):
     def test_a_long_time_gap_allows_a_longer_step(self):
         self.assertEqual(load_script().path_breaks([0, 1, 4], [[0, 0, 0], [1, 0, 0], [4.5, 0, 0]], 1.), [])
 
+    def test_path_report_names_breaks_by_tour_frame_number_and_time(self):
+        report = load_script().path_report(['a', 'b', 'c'], [0., 1., 2.], [[0, 0, 0], [1, 0, 0], [4.5, 0, 0]], 1.)
+        self.assertEqual(report['max_step'], 3.5)
+        self.assertEqual(report['breaks'], [dict(frames=['b', 'c'], numbers=[2, 3], times=[1., 2.], step=3.5, bound=2.)])
+
 
 class TrustedCarryTests(unittest.TestCase):
     def test_bridge_between_a_placed_frame_and_a_corrected_bridge_follows_the_correction(self):

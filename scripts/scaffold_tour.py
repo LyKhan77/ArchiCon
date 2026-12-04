@@ -29,7 +29,7 @@ def divisor_for_budget(divisor, html_bytes, budget_bytes=BUDGET):
     return min(MAX_DIVISOR, max(MIN_DIVISOR, divisor * math.sqrt(budget_bytes / html_bytes) * MARGIN))
 
 
-def tour_config(job, job_id, scaffold, bundle, divisor):
+def tour_config(job, job_id, scaffold, bundle, divisor, breaks=()):
     """export_room_tour config with the scaffold as the only component. Components that failed placement are not shown
     as separate areas: their frames were carried by the LingBot path as bridges (3D Survey Site, one world per video)."""
     return dict(title='Scaffold LingBot · ' + job_id, source=job['input_video'], scope=job.get('scope'),
@@ -37,7 +37,9 @@ def tour_config(job, job_id, scaffold, bundle, divisor):
                 limitations=['Satu dunia: semua frame video ditempatkan dalam satu koordinat; tidak ada area terpisah.',
                              'Satu pemilik per area: kunjungan ulang tidak ditumpuk kecuali terbukti sama.',
                              'Area yang hanya terlihat dari lintasan LingBot belum terverifikasi; posisinya bisa sedikit bergeser.',
-                             'Ukuran adalah estimasi; kalibrasi dengan satu panjang referensi.'])
+                             'Ukuran adalah estimasi; kalibrasi dengan satu panjang referensi.']
+                + [f'Jalur tidak pasti antara frame {b["numbers"][0]} dan {b["numbers"][1]} '
+                   f'({b["times"][0]:.1f}–{b["times"][1]:.1f} s).' for b in breaks])
 
 
 def main(argv=None):
@@ -53,7 +55,8 @@ def main(argv=None):
     phase3 = ROOT / args.phase3
     scaffold = json.loads((phase3 / 'component.json').read_text())
     bundle = json.loads((directory / 'bundle.json').read_text())
-    config = tour_config(job, args.job, scaffold, bundle, args.divisor)
+    breaks = json.loads((phase3 / 'report.json').read_text()).get('path', {}).get('breaks', [])
+    config = tour_config(job, args.job, scaffold, bundle, args.divisor, breaks)
     run = next_run_dir(phase3, 'tour')
     (run / 'tour-config.json').write_text(json.dumps(config, indent=1))
     execute(config, run)

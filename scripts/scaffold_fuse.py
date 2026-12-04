@@ -146,6 +146,20 @@ def carry_from_trusted(t, lingbot_c2w, trusted, lingbot, scale):
     return blend_bridge_pose(lingbot_c2w, t, *sides, scale)
 
 
+def path_report(frame_ids, times, centres, speed):
+    """Path summary over the cameras in tour order: the largest step with its bound, and every break (path_breaks) with
+    frame ids, 1-based tour frame numbers and times, so the tour can name where the traversal is uncertain."""
+    times, centres = np.asarray(times, float), np.asarray(centres, float)
+    dt = np.diff(times); median_dt = float(np.median(dt[dt > 0]))
+    steps = np.linalg.norm(np.diff(centres, axis=0), axis=1)
+    worst = int(np.argmax(steps))
+    def entry(k):
+        return dict(frames=[frame_ids[k], frame_ids[k + 1]], numbers=[k + 1, k + 2], times=[round(float(times[k]), 2), round(float(times[k + 1]), 2)],
+                    step=round(float(steps[k]), 4), bound=round(speed * (dt[k] + median_dt), 4))
+    return dict(continuity_speed=speed, max_step=round(float(steps[worst]), 4), bound_at_max=round(speed * (dt[worst] + median_dt), 4),
+                breaks=[entry(k) for k in path_breaks(times, centres, speed)])
+
+
 def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -481,22 +495,10 @@ def main(argv=None):
         placed.append(dict(tables[cid][frames.ids[k]], component=cid, c2w=np.linalg.inv(full(frames.w2c[k]))))
     root_table = next(iter(tables[root].values()))
     records = all_cameras(lingbot, placed, root, root_table['K'], root_table['image_size'], plan['times'], set(bridges))
-    # One traversal: the path over every camera must not jump beyond the job's own camera motion.
-    path_times = [plan['times'][r['frame_id']] for r in records]
-    path_centres = np.array([np.asarray(r['c2w'])[:3, 3] for r in records])
-    steps = np.linalg.norm(np.diff(path_centres, axis=0), axis=1)
-    breaks = path_breaks(path_times, path_centres, speed)
-    dt = np.diff(path_times); median_dt = float(np.median(dt[dt > 0]))
-    worst = int(np.argmax(steps))
-    path = dict(continuity_speed=speed, max_step=round(float(steps[worst]), 4),
-                bound_at_max=round(speed * (dt[worst] + median_dt), 4),
-                breaks=[dict(frames=[records[k]['frame_id'], records[k + 1]['frame_id']], step=round(float(steps[k]), 4),
-                             bound=round(speed * (dt[k] + median_dt), 4)) for k in breaks])
-    if breaks:  # report kept as evidence; no component.json, so no tour is built from a broken path
-        (out / 'report.json').write_text(json.dumps(dict(stage='scaffold_fusion', job=args.job, root=root, path=path,
-                                                         bridges=bridge_rows, meshes=mesh_report), indent=1, default=float))
-        raise SystemExit(f'Path discontinuous: {len(breaks)} step(s) beyond the job\'s camera motion, worst '
-                         f'{path["max_step"]} > {path["bound_at_max"]}; see {out.relative_to(ROOT)}')
+    # One traversal: steps beyond the job's own camera motion are reported and named in the tour, not hidden (user
+    # decision 2026-12-04: flag and deliver; where the LingBot path itself jumps there is nothing to correct it with).
+    path = path_report([r['frame_id'] for r in records], [plan['times'][r['frame_id']] for r in records],
+                       [np.asarray(r['c2w'])[:3, 3] for r in records], speed)
     (out / 'undistorted').mkdir()
     camera_file = out / 'undistorted/cameras.json'
     camera_file.write_text(json.dumps(dict(schema_version=1, pose_convention='OpenCV c2w; +x right, +y down, +z forward',
