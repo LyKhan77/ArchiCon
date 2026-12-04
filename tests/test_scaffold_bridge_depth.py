@@ -65,5 +65,28 @@ class BridgeHelperTests(unittest.TestCase):
             distortion('FISHEYE', [1, 2, 3, 4])
 
 
+class BlendTests(unittest.TestCase):
+    def anchor(self, t, x, yaw):
+        c, s = np.cos(yaw), np.sin(yaw); R = np.eye(4); R[:2, :2] = [[c, -s], [s, c]]; R[0, 3] = x
+        return (t, np.eye(4), R)  # LingBot anchor at the bridge pose, so each side carries to the anchor's own pose
+
+    def test_one_sided_bridge_uses_its_only_anchor(self):
+        script = load_script()
+        _, L, P = self.anchor(0., 1., 0.)
+        np.testing.assert_allclose(script.blend_bridge_pose(np.eye(4), 2., (0., L, P), None, 1.),
+                                   script.bridge_pose(np.eye(4), L, P, 1.))
+        np.testing.assert_allclose(script.blend_bridge_pose(np.eye(4), -1., None, (0., L, P), 1.), P)
+
+    def test_disagreement_is_spread_by_time(self):
+        pose = load_script().blend_bridge_pose(np.eye(4), 1., self.anchor(0., 0., 0.), self.anchor(4., 2., np.pi / 2), 1.)
+        self.assertAlmostEqual(pose[0, 3], .5)
+        self.assertAlmostEqual(np.arctan2(pose[1, 0], pose[0, 0]), np.pi / 8)
+        np.testing.assert_allclose(pose[:3, :3] @ pose[:3, :3].T, np.eye(3), atol=1e-12)
+
+    def test_bridge_at_an_anchor_time_takes_that_anchor(self):
+        a, b = self.anchor(0., 0., 0.), self.anchor(4., 2., .3)
+        np.testing.assert_allclose(load_script().blend_bridge_pose(np.eye(4), 0., a, b, 1.), a[2], atol=1e-12)
+
+
 if __name__ == '__main__':
     unittest.main()

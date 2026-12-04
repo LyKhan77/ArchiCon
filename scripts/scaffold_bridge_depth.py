@@ -9,6 +9,7 @@ Run on the server with .venv-inference/bin/python.
 """
 import argparse
 from functools import partial
+import bisect
 import hashlib
 import json
 import os
@@ -29,6 +30,43 @@ def bridge_pose(lingbot_c2w_bridge, lingbot_c2w_anchor, refined_c2w_anchor, scal
     relative = np.linalg.inv(np.asarray(lingbot_c2w_anchor, float)) @ np.asarray(lingbot_c2w_bridge, float)
     relative[:3, 3] *= scale
     return np.asarray(refined_c2w_anchor, float) @ relative
+
+
+def _rotation_log(R):
+    """Axis-angle vector of a rotation matrix (NumPy only; the laptop venv has no SciPy)."""
+    angle = float(np.arccos(np.clip((np.trace(R) - 1) / 2, -1, 1)))
+    if angle < 1e-12:
+        return np.zeros(3)
+    if np.pi - angle < 1e-6:  # R = 2kk' - I: the axis is the dominant column of (R + I) / 2
+        A = (R + np.eye(3)) / 2; k = A[:, int(np.argmax(np.diag(A)))]
+        return angle * k / np.linalg.norm(k)
+    return angle * np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]]) / (2 * np.sin(angle))
+
+
+def _rotation_exp(v):
+    angle = float(np.linalg.norm(v))
+    if angle < 1e-12:
+        return np.eye(3)
+    k = np.asarray(v, float) / angle
+    K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+    return np.eye(3) + np.sin(angle) * K + (1 - np.cos(angle)) * K @ K
+
+
+def blend_bridge_pose(lingbot_c2w, t, previous, following, scale):
+    """Bridge pose carried from the placed anchors before and after it in time ((time, LingBot c2w, refined c2w) or
+    None), with the two carried poses' disagreement spread by time: a run of bridges between two placed groups then
+    moves smoothly from one to the other instead of jumping where the nearest anchor switches."""
+    sides = [s for s in (previous, following) if s is not None]
+    carried = [bridge_pose(lingbot_c2w, lingbot, refined, scale) for _, lingbot, refined in sides]
+    if len(carried) == 1:
+        return carried[0]
+    ta, tb = previous[0], following[0]
+    w = 0.0 if tb <= ta else float(np.clip((t - ta) / (tb - ta), 0, 1))
+    A, B = carried
+    pose = np.eye(4)
+    pose[:3, :3] = A[:3, :3] @ _rotation_exp(w * _rotation_log(A[:3, :3].T @ B[:3, :3]))
+    pose[:3, 3] = (1 - w) * A[:3, 3] + w * B[:3, 3]
+    return pose
 
 
 def bridge_windows(bridge_times, placed_times, size=WINDOW):
@@ -113,10 +151,13 @@ def plan_bridges(job, phase2, predictions, manifest):
                                  np.array([lingbot[f][:3, 3] for f in shared]))
     scale = 1 / float(np.cbrt(np.linalg.det(S[:3, :3])))
     placed_ids = sorted(placed, key=lambda f: times[f])
+    placed_times = [times[p] for p in placed_ids]
     carried = {}
     for f in bridges:
-        anchor = min(placed_ids, key=lambda p: abs(times[p] - times[f]))
-        carried[f] = dict(anchor=anchor, c2w=bridge_pose(lingbot[f], lingbot[anchor], placed[anchor]['c2w'], scale))
+        k = bisect.bisect_right(placed_times, times[f])
+        anchors = [placed_ids[k - 1] if k > 0 else None, placed_ids[k] if k < len(placed_ids) else None]
+        sides = [None if a is None else (times[a], lingbot[a], placed[a]['c2w']) for a in anchors]
+        carried[f] = dict(anchors=anchors, c2w=blend_bridge_pose(lingbot[f], times[f], *sides, scale))
     windows = bridge_windows([times[f] for f in bridges], [times[f] for f in placed_ids])
     return dict(root=root, bridges=bridges, placed=placed, placed_ids=placed_ids, carried=carried, times=times,
                 rows={r['frame_id']: r for r in rows}, scale=scale, similarity=S, lingbot=lingbot,
@@ -229,7 +270,7 @@ def main(argv=None):
                                     processed_rgb=np.asarray(prediction.processed_images[li], np.uint8),
                                     carried_c2w=poses[f])
             depth = np.asarray(prediction.depth[li], float)
-            artifacts.append(dict(frame_id=f, file=path.name, sha256=sha256(path), anchor=plan['carried'][f]['anchor'],
+            artifacts.append(dict(frame_id=f, file=path.name, sha256=sha256(path), anchors=plan['carried'][f]['anchors'],
                                   timestamp_seconds=plan['times'][f], median_depth=float(np.median(depth[depth > 0]))))
         windows.append(dict(bridges=bridges, context=placed, memory=check_budget(torch)))
         del prediction; torch.cuda.empty_cache()
