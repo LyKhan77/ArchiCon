@@ -18,6 +18,29 @@ class InputSizeTests(unittest.TestCase):
     def test_portrait_goes_in_as_288_by_512(self):
         self.assertEqual(load_script().input_size(1076, 1921), (288, 512))
 
+    def test_rotated_portrait_goes_in_as_512_by_288(self):
+        self.assertEqual(load_script().input_size(1076, 1921, rotate=True), (512, 288))
+
+    def test_rotation_leaves_landscape_alone(self):
+        self.assertEqual(load_script().input_size(1920, 1080, rotate=True), (512, 288))
+
+
+class UnrotateTests(unittest.TestCase):
+    def test_poses_and_intrinsics_of_a_clockwise_rotated_input_come_back_portrait(self):
+        # Same geometry as the v1 pilot test: portrait 4 x 7 frame seen rotated 90 degrees clockwise.
+        height = 7
+        K = np.array([[[50., 0, 1.7], [0, 60., 3.2], [0, 0, 1]]])
+        angle = np.radians(15)
+        R = np.array([[np.cos(angle), -np.sin(angle), 0], [np.sin(angle), np.cos(angle), 0], [0, 0, 1]])
+        w2c = np.c_[R, [.2, .1, .3]][None]
+        to_rotated = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]])
+        K_rot = np.array([[[60., 0, height - 1 - 3.2], [0, 50., 1.7], [0, 0, 1]]])
+        back = load_script().unrotate(dict(names=np.array(['a.jpg']), extrinsic_w2c=to_rotated @ w2c, intrinsic=K_rot),
+                                      rotated_width=height)
+        np.testing.assert_allclose(back['extrinsic_w2c'], w2c, atol=1e-6)
+        np.testing.assert_allclose(back['intrinsic'], K, atol=1e-6)
+        self.assertEqual(list(back['names']), ['a.jpg'])
+
 
 class AdapterTests(unittest.TestCase):
     def group(self, raw, offset):

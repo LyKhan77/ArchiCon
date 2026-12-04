@@ -10,9 +10,23 @@ non-commercial.
 from pathlib import Path
 
 
-def input_size(width, height):
-    """(width, height) the stream sees: 512 x 288 for landscape, 288 x 512 for portrait, so nothing is cropped away."""
-    return (288, 512) if height > width else (512, 288)
+def input_size(width, height, rotate=False):
+    """(width, height) the stream sees: 512 x 288 for landscape, 288 x 512 for portrait, so nothing is cropped away.
+    With `rotate`, portrait frames are turned 90 degrees clockwise first and go in as landscape."""
+    return (288, 512) if height > width and not rotate else (512, 288)
+
+
+def unrotate(arrays, rotated_width):
+    """Poses and intrinsics of 90-degree clockwise rotated frames back in the portrait frame (as lingbot_pilot.unrotate):
+    rotated camera axes x' = -y, y' = x, z' = z; rotated pixel (u', v') = (H-1-v, u), H = rotated_width."""
+    import numpy as np
+    K = np.asarray(arrays['intrinsic'], float); original = np.zeros_like(K)
+    original[:, 0, 0], original[:, 1, 1] = K[:, 1, 1], K[:, 0, 0]
+    original[:, 0, 2], original[:, 1, 2] = K[:, 1, 2], rotated_width - 1 - K[:, 0, 2]
+    original[:, 2, 2] = 1
+    to_original = np.array([[0, 1, 0], [-1, 0, 0], [0, 0, 1]], float)
+    return dict(arrays, intrinsic=original.astype(np.float32),
+                extrinsic_w2c=(to_original @ np.asarray(arrays['extrinsic_w2c'], float)).astype(np.float32))
 
 
 def to_predictions(groups, image_paths):
@@ -83,7 +97,8 @@ def infer(args):
     spec = CheckpointConfig.read(config)
     paths = image_paths(str(frames), None)
     source = Image.open(paths[0]).size
-    width, height = input_size(*source)
+    rotated = args.rotate and source[1] > source[0]
+    width, height = input_size(*source, rotate=args.rotate)
     # Spec frame limits: interval 1 up to the keyframe capacity (1024), interval 2 up to twice that, beyond: refuse.
     if len(paths) > 2 * spec.max_frames:
         raise ValueError(f'{len(paths)} frames exceed twice the v2 keyframe capacity ({spec.max_frames}); out of scope')
@@ -104,7 +119,8 @@ def infer(args):
             groups, written = [], 0
             with model.create_stream() as stream:
                 for raw, path in enumerate(paths):
-                    prediction = stream.online(path, persistent=raw in keyframes)
+                    frame = np.ascontiguousarray(np.rot90(np.asarray(Image.open(path).convert('RGB')), k=-1)) if rotated else path
+                    prediction = stream.online(frame, persistent=raw in keyframes)
                     if prediction is None:
                         continue
                     count = len(prediction['poses_c2w'])
@@ -122,10 +138,12 @@ def infer(args):
                 raise
     peak = torch.cuda.max_memory_reserved() / 1024 ** 3
     arrays = to_predictions(groups, [str(p) for p in paths])
+    if rotated:
+        arrays = unrotate(arrays, rotated_width=width)
     out.mkdir(parents=True)
     np.savez(out / 'predictions.npz', **arrays)
     report = dict(stage='lingbot2_infer', model='lingbot-map-v2', repo=REPO, revision=REVISION, frames=args.frames,
-                  frame_count=len(paths), source_size=list(source), input_size=[width, height],
+                  frame_count=len(paths), source_size=list(source), input_size=[width, height], rotated_clockwise_90=rotated,
                   keyframe_interval=attempt['keyframe_interval'], compile=attempt['compile'], depth=False, attempts=attempts,
                   inference_seconds=round(seconds, 1), frames_per_second=round(len(paths) / seconds, 2),
                   gpu_peak_reserved_gib=round(peak, 2), gpu_budget_gib=args.budget_gib, within_budget=peak <= args.budget_gib,
@@ -141,6 +159,7 @@ def main(argv=None):
     parser.add_argument('--output', required=True, help='new output directory, relative to the repository root')
     parser.add_argument('--gpu', required=True, help='GPU UUID')
     parser.add_argument('--budget-gib', type=float, default=14)
+    parser.add_argument('--rotate', action='store_true', help='turn portrait frames 90 degrees clockwise to landscape')
     infer(parser.parse_args(argv))
 
 
