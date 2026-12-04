@@ -1,5 +1,63 @@
 # Progres eksekusi — 26 Oktober 2026
 
+### 3D Survey Site: one world per video — 4 December 2026
+
+**Goal (user).** A walk-through video becomes one 3D world: one traversal from the first frame to the last, no separate areas, delivered as one tour HTML (3D, denah, rough measurement). Approach A: LingBot gives every frame a pose, COLMAP groups snap where they pass the gates, doubtful parts are carried as bridges, and DA3 provides all depth.
+
+**LingBot-Map v2 pilot.** Code at `6d38be3`, weights at `b089a8a9…` (SHA verified), in `.venv-lingbot2`.
+- Setup notes:
+  - FlashInfer needs `CUDA_HOME=/usr/local/cuda-12.8` (system nvcc is 12.0).
+  - `torch.compile` is off because the server has no `python3.11-dev`.
+- **Memory is solved.** All four videos ran at keyframe interval 1 with a flat 11.53 GiB peak: 167/306/381/654 frames in 45/61/62/87 s.
+- **Accuracy is not.** Main-group Sim3 residual against COLMAP:
+
+| Job | v1 | v2 portrait 288×512 | v2 rotated to landscape |
+|---|---|---|---|
+| workshop (167) | 3.06% (i8) | 6.21% | 14.74% |
+| lantai3 (306) | 1.45% (i8) | 9.77% | 14.61% |
+| lantai2 (381) | 3.48% (i16) | 6.41% | 14.91% |
+| lantai3_part2 (654) | 3.36% (i16, 13.76 GiB) | 6.44% | 8.93% |
+
+- The convention was checked: inverting the v2 c2w gives the lower residual, and the consecutive relative rotation error is 0.7° median.
+- v2 fails the spec rule in both orientations, and LingBot-only poses (approach B) fail too: the residual is 0.8–1.3 units against `sdf_trunc` 0.11–0.33.
+- **User decision: v1 + approach A.** The v2 script and venv stay as pilot evidence.
+
+**Never separate (v1).**
+- `264d3bc`: when the run-level junction gate fails, the group with the worst junctions is demoted to bridges and placement reruns. Phase 2 records `continuity_speed`.
+- `ba3ea56`: a bridge run is carried from both placed anchors, and the disagreement is spread by time.
+- `449be26`: bridge depth with too little overlap to test (ICP fitness below the gate's fitness bound) is `unverified`. It is fused only where no kept surface is, and its frames and pixel share are reported.
+- `8bd8b4e`: bridges are carried from the nearest trusted frames, placed or ICP-accepted.
+  - Before this, an accepted bridge moved about 2 units by ICP while its uncorrected neighbour stayed behind (workshop path step 3.52).
+- `c02ce98` and `6a539ba`: the path over every camera is checked against the job's own camera motion.
+  - User decision: breaks are flagged and the tour is delivered.
+  - Each break is in the fusion report and named in the tour limitations ("Jalur tidak pasti antara frame X dan Y").
+- `9b8429b`: the tour has one component; components that failed placement are no longer shown as separate areas.
+
+**Reruns (v1 predictions; one world each).**
+
+| Job | Run | Path | Bridges | Owned vs previous run |
+|---|---|---|---|---|
+| lantai3 | `phase3-011` (`phase2-016`, `component_004` → bridges) | max 0.52, bound 1.46, no breaks | 18 accepted, 5 unverified (0.9% of pixels) | stacking 0.367% (0.360%), floaters p90 8.97% (10.18%), columns lost 0.57% (1.02%) |
+| workshop | `phase3-004` (`phase2-006`) | 1 break at frames 122–123: 1.89 > 1.74, inside an 8 s stretch COLMAP missed | 8 accepted, 10 unverified (2.8%), 1 pose only | stacking 0.24% (0.33%), floaters p90 13.1% (15.9%), covered within 2 voxels 87.3% (90.5%) |
+| lantai2 | `phase3-010` (`phase2-014`, `component_003` → bridges) | 4 breaks at frames 376–381: the LingBot i16 path itself jumps after the last placed frame (up to 3.8 units/s vs COLMAP 0.44) | 14 accepted, 4 unverified (0.4%), 1 pose only | unchanged from `phase3-007` (stacking 5.41%, covered 80.1%) |
+
+Tours, each with one component:
+- lantai3: `phase3-011/tour-002.html`, 82.2 MiB, divisor 1062.
+- workshop: `phase3-004/tour-001.html`, 49.7 MiB, divisor 1112.
+- lantai2: `phase3-010/tour-001.html`, 75.9 MiB, divisor 1132.
+
+**Re-measured, not changed.**
+- Ownership reach, all revisit pairs against the better-overlapping half:
+
+| Job | All pairs | Better-overlapping half |
+|---|---|---|
+| workshop | 0.51 | 0.50 |
+| lantai3 | 0.18 | 0.17 |
+| lantai2 | 0.61 | 0.52 |
+
+  - The trigger for the planned reach fix (1.5×) is not met. lantai2's 4 revisits all overlap only about 2.6%, so filtering cannot help there.
+- lantai2 frames 295–310 (doubled wall) are unchanged: free space drops 48% of samples, and 11.7% of rays hit a second layer within reach.
+
 ### Fix: joined area placed at the wrong position — 4 December 2026
 
 **What the user reported.**

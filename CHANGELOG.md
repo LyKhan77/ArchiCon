@@ -4,6 +4,34 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 
 ## [Unreleased]
 
+### LingBot scaffold: one world per video (experiment, branch `exp/lingbot-scaffold`) — 2026-12-04
+
+- **Scaffold experiment** (not yet a pipeline stage). `scripts/scaffold_*.py` turns a finished DA3-only job into one world:
+  - LingBot-Map v1 gives every sampled frame a pose;
+  - COLMAP components are placed by Sim3 and refined with ICP and a pose graph;
+  - components that share validated cameras move as one rigid group;
+  - frames COLMAP missed get DA3 depth on a carried pose (bridges);
+  - fusion keeps one owner per area, so revisits do not stack;
+  - the tour HTML stays under 100 MB.
+- **Never separate.** A component that fails placement no longer appears as a separate area.
+  - Its frames are carried by the LingBot path as bridges.
+  - When the run-level junction gate fails, the group with the worst junctions is demoted to bridges, instead of the whole job failing.
+  - Bridge runs are carried from the nearest trusted frames on both sides: placed frames and ICP-accepted bridges.
+  - Bridge depth with too little overlap to verify fills only space no kept surface covers, and is reported as unverified.
+- **Path check.** Every camera step is compared with the job's own fastest COLMAP motion. Breaks are written to the fusion report and named in the tour limitations; the tour is still delivered.
+- **LingBot-Map v2 pilot** (`scripts/lingbot2_infer.py`, `.venv-lingbot2`, CC BY-NC; internal non-commercial use accepted).
+  - Memory stays flat at 11.53 GiB up to 654 frames.
+  - Camera positions are 2–7× less accurate than v1 on our portrait footage, and worse again with rotated input.
+  - v1 stays the pose model.
+- **Validation:**
+  - 573 laptop tests;
+  - server scaffold modules;
+  - reruns on workshop, lantai3 and lantai2, all one world (numbers in `docs/PROGRESS.md`).
+- **Limitations:**
+  - Where the LingBot path itself jumps and nothing overlaps (lantai2 frames 376–381), the path break is flagged, not corrected.
+  - lantai2 frames 295–310 still show a doubled wall.
+  - Videos longer than about 670 frames do not fit v1 at interval 16 within 14 GiB.
+
 ### GPU surface quality — 2026-12-01
 
 - **S05 resolution is configurable.** DA3 reads `processing.depth_resolution`, which was previously hard-coded to 504. S06 reads the depth run's own resolution back. The default is now 756.
