@@ -91,5 +91,32 @@ class OwnAfterFreeSpaceTests(unittest.TestCase):
         self.assertEqual(report['dropped_without_replacement_within_reach'], 0)
 
 
+class BridgeVerdictTests(unittest.TestCase):
+    reference = [dict(fitness=.8, inlier_rmse=.01), dict(fitness=.6, inlier_rmse=.01)]
+
+    def test_good_registration_is_accepted(self):
+        self.assertEqual(load_script().bridge_verdict(dict(fitness=.7, inlier_rmse=.01), self.reference), 'accepted')
+
+    def test_too_little_overlap_to_test_is_unverified(self):
+        self.assertEqual(load_script().bridge_verdict(dict(fitness=.1, inlier_rmse=.01), self.reference), 'unverified')
+
+    def test_no_correspondences_is_unverified_not_an_error(self):
+        self.assertEqual(load_script().bridge_verdict(dict(fitness=0., inlier_rmse=0.), self.reference), 'unverified')
+
+    def test_overlap_that_disagrees_is_rejected(self):
+        self.assertEqual(load_script().bridge_verdict(dict(fitness=.7, inlier_rmse=.05), self.reference), 'rejected')
+
+    def test_accepted_and_unverified_bridges_are_fused_rejected_are_not(self):
+        bridges = dict(a=('accepted', {}), b=('unverified', {}), c=('rejected', {}))
+        self.assertEqual(load_script().fused_bridges(bridges), ['a', 'b'])
+
+    def test_frames_by_source_counts_every_camera_once(self):
+        records = [dict(frame_id='p', source='placed'), dict(frame_id='f1', source='bridge'), dict(frame_id='f2', source='bridge'),
+                   dict(frame_id='f3', source='bridge'), dict(frame_id='f4', source='lingbot')]
+        rows = [dict(frame_id='f1', verdict='accepted'), dict(frame_id='f2', verdict='unverified'), dict(frame_id='f3', verdict='rejected')]
+        self.assertEqual(load_script().frames_by_source(records, rows),
+                         dict(placed=1, bridge_accepted=1, bridge_unverified=1, pose_only=2))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -95,6 +95,35 @@ def bridge_accepted(result, reference):
     return bool(select_loop_edges([result], reference))
 
 
+def bridge_verdict(result, reference):
+    """'accepted' when the bridge registers as well as the placed frames do (bridge_accepted); 'unverified' when it
+    overlaps the model too little to test (ICP fitness below the gate's own fitness bound, FITNESS_FRACTION x the median
+    reference fitness), as for an area only a demoted group saw; otherwise 'rejected': it overlaps and disagrees."""
+    from room_reconstruction.dense_refine import FITNESS_FRACTION
+    if bridge_accepted(result, reference):
+        return 'accepted'
+    if result['fitness'] < FITNESS_FRACTION * float(np.median([r['fitness'] for r in reference])):
+        return 'unverified'
+    return 'rejected'
+
+
+def fused_bridges(bridges):
+    """Bridge ids whose depth is fused, in processing order: accepted ones and unverified ones (user decision
+    2026-12-04: an area only a demoted group saw keeps its geometry, but only where no kept surface is)."""
+    return [fid for fid, (verdict, _) in bridges.items() if verdict in ('accepted', 'unverified')]
+
+
+def frames_by_source(records, bridge_rows):
+    """Cameras by where their geometry comes from: placed, bridge accepted, bridge unverified, or pose only."""
+    verdicts = {row['frame_id']: row['verdict'] for row in bridge_rows}
+    counts = dict(placed=0, bridge_accepted=0, bridge_unverified=0, pose_only=0)
+    for record in records:
+        verdict = verdicts.get(record['frame_id'])
+        key = 'placed' if record['source'] == 'placed' else ('bridge_' + verdict if verdict in ('accepted', 'unverified') else 'pose_only')
+        counts[key] += 1
+    return counts
+
+
 def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -299,14 +328,15 @@ def main(argv=None):
                                  voxel, device)
             result = register_segments(frames_cloud(bridge['depth'][None], bridge['K'][None], bridge['w2c'][None], voxel, device),
                                        model, max_distance, device)
-            accepted = bridge_accepted(result, reference)
-            bridge_rows.append(dict(frame_id=fid, accepted=accepted, fitness=round(result['fitness'], 3),
+            verdict = bridge_verdict(result, reference)
+            accepted = verdict == 'accepted'
+            bridge_rows.append(dict(frame_id=fid, accepted=accepted, verdict=verdict, fitness=round(result['fitness'], 3),
                                     rmse=round(result['inlier_rmse'], 4), chained=chained,
                                     reference_fitness=[round(r['fitness'], 3) for r in reference]))
             if accepted:
                 bridge['w2c'] = bridge['w2c'] @ np.linalg.inv(result['transform'])
                 chain[fid] = plan['times'][fid]
-            bridges[fid] = (accepted, bridge)
+            bridges[fid] = (verdict, bridge)  # unverified keeps its carried pose and stays out of the chain
         bridge_rows.sort(key=lambda row: plan['times'][row['frame_id']])
         # Global free space (Phase 3d): drop samples that more other views see through than see (walkway floaters).
         from room_reconstruction.freespace import seen_through, visibility_votes
@@ -315,9 +345,9 @@ def main(argv=None):
             frame = frames.load(k)
             voters.append(dict(K=frame['K'], w2c=frame['w2c'],
                                depth=np.where(frame['coverage'], frame['depth'], np.nan).astype(np.float32)))
-        accepted_bridges = [fid for fid, (ok, _) in bridges.items() if ok]
+        fused = fused_bridges(bridges)
         bridge_samples = {}
-        for fid in accepted_bridges:
+        for fid in fused:
             bridge = bridges[fid][1]
             keep = np.isfinite(bridge['depth']) & (bridge['depth'] > 0) & (bridge['depth'] < tsdf['depth_trunc'])
             v, u = sample_pixels(keep); probe = np.zeros_like(keep); probe[v, u] = True
@@ -335,7 +365,7 @@ def main(argv=None):
         kept_samples, kept_views = samples['points'][kept], samples['views'][kept]
         decisions = {k: (samples['pixels'][k], kept[samples['rows'] == k]) for k in range(len(frames))}
         bridge_through = {}
-        for n, fid in enumerate(accepted_bridges):
+        for n, fid in enumerate(fused):
             points = bridge_samples[fid][2]
             f, sup = visibility_votes(points, np.full(len(points), len(frames) + n), voters, tsdf['sdf_trunc'], relative)
             bridge_through[fid] = seen_through(f, sup)
@@ -351,9 +381,8 @@ def main(argv=None):
                 masked.setdefault(int(frames.segments[k]), [0, 0])
                 masked[int(frames.segments[k])][0] += int(keep.sum()); masked[int(frames.segments[k])][1] += int(keep.sum() - ok.sum())
                 yield frame, mask
-            for fid, (accepted, bridge) in bridges.items():
-                if not accepted:
-                    continue
+            for fid in fused:
+                bridge = bridges[fid][1]
                 keep, (v, u), points, views = bridge_samples[fid]
                 # Bridges come last in rank and only fill areas no kept surface covers (Decision 10).
                 clear = ~masked_by(points, kept_samples, max_distance, owned_report['tolerance'], agree_allowed=False,
@@ -408,7 +437,7 @@ def main(argv=None):
     for fid, L in plan['lingbot'].items():
         pose = np.eye(4); pose[:3, :3] = unit @ L[:3, :3]; pose[:3, 3] = to_root[:3, :3] @ L[:3, 3] + to_root[:3, 3]
         lingbot[fid] = pose
-    for fid, (accepted, bridge) in bridges.items():
+    for fid, (_, bridge) in bridges.items():
         lingbot[fid] = np.linalg.inv(bridge['w2c'])
     tables = {}
     placed = []
@@ -442,11 +471,19 @@ def main(argv=None):
         surface_report = json.loads((frames.surface_runs[cid] / 'report.json').read_text())
         baseline[cid] = surface_report['meshes']['coverage'].get('triangle_count')
     root_mesh = o3d.io.read_triangle_mesh(str(frames.surface_runs[root] / 'coverage.ply'))
+    # Share of fused depth pixels that come from unverified bridges: the TSDF keeps no per-triangle provenance.
+    unverified_pixels = sum(r.get('integrated_pixels', 0) for r in bridge_rows if r['verdict'] == 'unverified')
+    integrated_pixels = sum(v[0] - v[1] for v in masked.values()) + sum(r.get('integrated_pixels', 0) for r in bridge_rows)
     report = dict(stage='scaffold_fusion', job=args.job, root=root, inputs=inputs, tsdf=tsdf, gap1_median_abs_rel=gap1_error,
                   ownership=dict(owned_report, masked_pixels_per_segment={str(k): dict(kept_candidates=v[0], masked=v[1],
                                                                                         fraction=round(v[1] / max(v[0], 1), 4))
                                                                           for k, v in sorted(masked.items())}),
-                  bridges=bridge_rows, model_neighbours=neighbours, bridges_accepted=sum(r['accepted'] for r in bridge_rows), meshes=mesh_report,
+                  bridges=bridge_rows, model_neighbours=neighbours, bridges_accepted=sum(r['accepted'] for r in bridge_rows),
+                  bridges_unverified=sum(r['verdict'] == 'unverified' for r in bridge_rows),
+                  frames_by_source=frames_by_source(records, bridge_rows),
+                  unverified=dict(frames=[r['frame_id'] for r in bridge_rows if r['verdict'] == 'unverified'],
+                                  integrated_pixel_share=round(unverified_pixels / max(1, integrated_pixels), 4)),
+                  meshes=mesh_report,
                   stacking_limit=max_distance, baseline_coverage_triangles=baseline,
                   baseline_root_mean_rgb=np.asarray(root_mesh.vertex_colors).mean(0).round(4).tolist(),
                   cameras=dict(total=len(records), **{s: sum(r['source'] == s for r in records) for s in ('placed', 'bridge', 'lingbot')}),
