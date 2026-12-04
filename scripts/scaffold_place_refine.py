@@ -211,6 +211,17 @@ def worst_junction_group(frames, w2c, labels, root):
     return min(scores, key=lambda g: (scores[g], g)) if scores else None
 
 
+def edges_without_revisits(placed, frames):
+    """Distance scale when the placed frames hold no revisit pairs (lantai3_part2 at interval 16: only the root and one
+    group stay placed): the root group's LingBot Sim3 residual in root units, the offset a frame carried by LingBot may
+    have. Fusion uses it for bridge ICP and the ownership reach, as it uses 3 x the revisit error otherwise."""
+    from room_reconstruction.scaffold import _extent
+    root, labels = placed['root'], np.asarray(frames['labels'])
+    distance = placed['fit'][root]['rms_rel'] * _extent([centre(E) for E, label in zip(frames['w2c'], labels) if label == root])
+    return dict(skipped='no revisit pairs', max_distance=distance, voxel=distance / 4,
+                distance_source='root LingBot fit residual (no revisit pairs)')
+
+
 def plan_edges(segments, labels, pairs):
     """Segment pairs to connect: odometry (successive segments of one component), junctions (frames adjacent in time
     from different components) and loops (revisit pairs not already linked)."""
@@ -381,7 +392,7 @@ def main(argv=None):
         pairs = find_revisits(K, w2c, median_depth)
         before = measure(depth, K, w2c, pairs, labels)
         segments = split_segments(np.stack([centre(E) for E in w2c]), labels, median_depth)
-        refined, edges = w2c, dict(skipped='no revisit pairs')
+        refined, edges = w2c, edges_without_revisits(placed, frames)
         if pairs:  # revisits set the ICP distance
             with FileLock(ROOT / 'outputs/.locks' / f'{uuid}.lock'):
                 import open3d as o3d

@@ -185,5 +185,16 @@ class DemotionTests(unittest.TestCase):
         self.assertAlmostEqual(load_script().max_group_speed(times, motion, ['a', 'a', 'b', 'b']), 1.0)
 
 
+class NoRevisitTests(unittest.TestCase):
+    def test_without_revisits_the_distance_comes_from_the_root_lingbot_fit(self):
+        # Root centres span 10 units along x; LingBot fits them with a 2% residual: carried frames may be 0.2 off.
+        w2c = np.stack([np.eye(4)[:3]] * 3); w2c[:, 0, 3] = [0., -5., -10.]   # centres 0, 5, 10
+        frames = dict(w2c=w2c, labels=np.array(['main', 'main', 'main']))
+        edges = load_script().edges_without_revisits(dict(root='main', fit=dict(main=dict(rms_rel=.02))), frames)
+        self.assertAlmostEqual(edges['max_distance'], .2)
+        self.assertAlmostEqual(edges['voxel'], .05)
+        self.assertEqual(edges['skipped'], 'no revisit pairs')
+
+
 if __name__ == '__main__':
     unittest.main()
