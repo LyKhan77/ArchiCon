@@ -40,17 +40,25 @@ def placement_consistent(after):
     return junction['within_5pct'] >= JUNCTION_FRACTION * after['sequence']['gap1']['within_5pct']
 
 
-def discontinuous_groups(times, motion, centres, labels, root):
-    """Non-root groups the camera would have to jump to: frames adjacent in time across groups lie farther apart than
-    the fastest camera motion inside any group (`motion`, the unrefined placement) covers in their time gap plus one
-    median frame interval. Catches misplacement where no depth overlap is left to show it."""
+def max_group_speed(times, motion, labels):
+    """Fastest camera speed between time-adjacent frames of the same group (`motion`: unrefined placement centres),
+    in world units per second; None when no group has two frames apart in time."""
     t, labels = np.asarray(times, float), np.asarray(labels)
     dt = np.diff(t)
     moved = np.linalg.norm(np.diff(np.asarray(motion, float), axis=0), axis=1)
     inside = (labels[:-1] == labels[1:]) & (dt > 0)
-    if not inside.any():
+    return float(np.max(moved[inside] / dt[inside])) if inside.any() else None
+
+
+def discontinuous_groups(times, motion, centres, labels, root):
+    """Non-root groups the camera would have to jump to: frames adjacent in time across groups lie farther apart than
+    the fastest camera motion inside any group (`motion`, the unrefined placement) covers in their time gap plus one
+    median frame interval. Catches misplacement where no depth overlap is left to show it."""
+    labels, dt = np.asarray(labels), np.diff(np.asarray(times, float))
+    speed = max_group_speed(times, motion, labels)
+    if speed is None:
         return []
-    reach = float(np.max(moved[inside] / dt[inside])) * (dt + float(np.median(dt[dt > 0])))
+    reach = speed * (dt + float(np.median(dt[dt > 0])))
     jump = np.linalg.norm(np.diff(np.asarray(centres, float), axis=0), axis=1)
     broken = set()
     for k in np.flatnonzero((labels[:-1] != labels[1:]) & (jump > reach)):
@@ -187,6 +195,20 @@ def candidate_verdicts(frames, w2c, labels, candidates):
         verdicts[cid] = dict(junction=mine, reference=reference, pairs=sum(cid in (labels[i], labels[j]) for i, j in adjacent),
                              accepted=bool(mine is not None and reference is not None and mine >= reference))
     return verdicts
+
+
+def worst_junction_group(frames, w2c, labels, root):
+    """The non-root group whose time-adjacent junctions agree least (within-5% depth agreement); None when no non-root
+    group has a junction with overlapping depth. Demoting it to bridges keeps one world when the run-level gate fails."""
+    labels = np.asarray(labels)
+    adjacent = junction_pairs(labels)
+    data = dict(frames, w2c=w2c)
+    scores = {}
+    for group in sorted(set(labels.tolist()) - {root}):
+        score = agreement(data, w2c, [(i, j) for i, j in adjacent if group in (labels[i], labels[j])])[0]
+        if score is not None:
+            scores[group] = score
+    return min(scores, key=lambda g: (scores[g], g)) if scores else None
 
 
 def plan_edges(segments, labels, pairs):
@@ -394,10 +416,19 @@ def main(argv=None):
         placed, frames, pairs, before, segments, refined, edges = run(passed, overrides, broken)
     labels = frames['labels']
     after = measure(frames['depth'], frames['K'], refined, pairs, labels)
+    # Never separate: when the run-level gate fails, the group whose junctions agree least becomes bridges (its frames
+    # are carried by the LingBot path) and placement reruns. The root alone has no junctions, so this ends in one world.
+    demoted = []
+    while not placement_consistent(after) and (worst := worst_junction_group(frames, refined, labels, placed['root'])):
+        demoted.append(worst)
+        placed, frames, pairs, before, segments, refined, edges = run(passed, overrides, broken + demoted)
+        labels = frames['labels']
+        after = measure(frames['depth'], frames['K'], refined, pairs, labels)
     accepted = [c for c in placed['accepted'] + [c for c in placed['candidates'] if placed['group'][c] in passed]
-                if placed['group'][c] not in broken]
+                if placed['group'][c] not in broken + demoted]
     rejected = {c: r for c, r in placed['rejected'].items() if placed['group'][c] not in passed}
     rejected.update({c: 'discontinuous' for c, g in placed['group'].items() if g in broken})
+    rejected.update({c: 'junction' for c, g in placed['group'].items() if g in demoted})
     total = sum(len(d['frame_ids']) for _, d in components.values())
     report = dict(job=args.job, depth_runs={cid: run_id for cid, (run_id, _) in components.items()},
                   predictions=str(args.predictions), predictions_sha256=hashlib.sha256(predictions.read_bytes()).hexdigest(),
@@ -406,7 +437,8 @@ def main(argv=None):
                                  second_chance=verdicts),
                   frames_placed=len(frames['frame_ids']), frames_total=total, revisit_pairs=len(pairs),
                   cross_component_pairs=sum(labels[i] != labels[j] for i, j in pairs),
-                  edges=edges, before=before, after=after, placement_consistent=placement_consistent(after), elapsed_seconds=round(time.monotonic() - started, 1),
+                  edges=edges, before=before, after=after, placement_consistent=placement_consistent(after),
+                  continuity_speed=max_group_speed(frames['times'], [centre(E) for E in frames['w2c']], labels), elapsed_seconds=round(time.monotonic() - started, 1),
                   peak_rss_gib=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 ** 2, 2))
     out = next_run_dir(ROOT / 'outputs/experiments/lingbot-scaffold' / args.job)
     (out / 'report.json').write_text(json.dumps(report, indent=1, default=float))

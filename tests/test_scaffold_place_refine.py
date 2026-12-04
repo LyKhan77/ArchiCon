@@ -168,5 +168,22 @@ class SecondChanceTests(unittest.TestCase):
         self.assertEqual(verdict['component_003']['reference'], 1.0)
 
 
+class DemotionTests(unittest.TestCase):
+    frames = SecondChanceTests.frames
+
+    def test_group_with_the_worst_junctions_is_demoted(self):
+        frames, labels = self.frames(.2)
+        self.assertEqual(load_script().worst_junction_group(frames, frames['w2c'], labels, 'main'), 'component_003')
+
+    def test_root_is_never_demoted_and_root_alone_gives_none(self):
+        frames, _ = self.frames(0.)
+        only_root = np.array(['main'] * 5)
+        self.assertIsNone(load_script().worst_junction_group(frames, frames['w2c'], only_root, 'main'))
+
+    def test_group_speed_is_the_fastest_motion_inside_one_group(self):
+        times = [0., 1., 2., 3.]; motion = [[0, 0, 0], [1, 0, 0], [5, 0, 0], [5.5, 0, 0]]
+        self.assertAlmostEqual(load_script().max_group_speed(times, motion, ['a', 'a', 'b', 'b']), 1.0)
+
+
 if __name__ == '__main__':
     unittest.main()
