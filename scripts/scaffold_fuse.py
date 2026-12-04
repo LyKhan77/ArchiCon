@@ -134,6 +134,18 @@ def path_breaks(times, centres, speed):
     return np.flatnonzero(step > bound).tolist()
 
 
+def carry_from_trusted(t, lingbot_c2w, trusted, lingbot, scale):
+    """Bridge pose carried by LingBot motion from the trusted frames nearest before and after it in time (blended as in
+    scaffold_bridge_depth.blend_bridge_pose). Trusted frames are placed frames and bridges ICP has accepted, so an
+    accepted bridge's correction carries over to its neighbours instead of leaving them behind (workshop: a +2 unit
+    correction next to an uncorrected neighbour broke the path). `trusted`: {frame_id: (time, root c2w)}."""
+    from scaffold_bridge_depth import blend_bridge_pose
+    before = max((f for f in trusted if trusted[f][0] <= t), key=lambda f: trusted[f][0], default=None)
+    after = min((f for f in trusted if trusted[f][0] >= t), key=lambda f: trusted[f][0], default=None)
+    sides = [None if f is None else (trusted[f][0], lingbot[f], trusted[f][1]) for f in (before, after)]
+    return blend_bridge_pose(lingbot_c2w, t, *sides, scale)
+
+
 def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -324,6 +336,7 @@ def main(argv=None):
         bridge_dir = None if args.bridges == 'none' else ROOT / args.bridges
         artifacts = {a['frame_id']: a for a in (json.loads((bridge_dir / 'report.json').read_text())['artifacts'] if bridge_dir else [])}
         chain = {}  # accepted bridge id -> time: later bridges register against them too (chained model)
+        trusted = {f: (plan['times'][f], row['c2w']) for f, row in plan['placed'].items() if f in plan['lingbot']}
         for fid in bridge_order({f: plan['times'][f] for f in artifacts}, times):
             with np.load(bridge_dir / artifacts[fid]['file']) as z:
                 bridge = dict(depth=z['depth'], conf=z['conf'], processed_rgb=z['processed_rgb'], K=z['K'], w2c=full(z['w2c']))
@@ -335,6 +348,7 @@ def main(argv=None):
                                     [loaded[k]['w2c'] for k in keys], voxel, device)
             # The gate's reference stays the placed frames' own agreement; only the model gains accepted bridges.
             reference = [identity_edge(cloud([k]), cloud([j for j in near if j != k]), max_distance, device) for k in near[:2]]
+            bridge['w2c'] = np.linalg.inv(carry_from_trusted(plan['times'][fid], plan['lingbot'][fid], trusted, plan['lingbot'], plan['scale']))
             rows, chained = bridge_model(times, frames.ids, frames.components, root, plan['times'][fid], neighbours, chain)
             members = [loaded[k] for k in rows] + [bridges[f][1] for f in chained]
             model = frames_cloud([m['depth'] for m in members], [m['K'] for m in members], [m['w2c'] for m in members],
@@ -349,7 +363,12 @@ def main(argv=None):
             if accepted:
                 bridge['w2c'] = bridge['w2c'] @ np.linalg.inv(result['transform'])
                 chain[fid] = plan['times'][fid]
+                trusted[fid] = (plan['times'][fid], np.linalg.inv(bridge['w2c']))
             bridges[fid] = (verdict, bridge)  # unverified keeps its carried pose and stays out of the chain
+        for fid, (verdict, bridge) in bridges.items():  # final trusted set: accepted bridges on both sides count
+            if verdict != 'accepted':
+                bridge['w2c'] = np.linalg.inv(carry_from_trusted(plan['times'][fid], plan['lingbot'][fid], trusted,
+                                                                 plan['lingbot'], plan['scale']))
         bridge_rows.sort(key=lambda row: plan['times'][row['frame_id']])
         # Global free space (Phase 3d): drop samples that more other views see through than see (walkway floaters).
         from room_reconstruction.freespace import seen_through, visibility_votes

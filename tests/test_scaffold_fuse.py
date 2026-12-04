@@ -129,5 +129,19 @@ class PathTests(unittest.TestCase):
         self.assertEqual(load_script().path_breaks([0, 1, 4], [[0, 0, 0], [1, 0, 0], [4.5, 0, 0]], 1.), [])
 
 
+class TrustedCarryTests(unittest.TestCase):
+    def test_bridge_between_a_placed_frame_and_a_corrected_bridge_follows_the_correction(self):
+        # LingBot walks along x one unit per second; ICP moved the accepted bridge at t = 2 by +3.
+        lingbot = dict(p=at(0), q=at(2), b=at(1))
+        trusted = dict(p=(0., at(0)), q=(2., at(5)))
+        pose = load_script().carry_from_trusted(1., lingbot['b'], trusted, lingbot, 1.)
+        self.assertAlmostEqual(pose[0, 3], 2.5)
+
+    def test_bridge_after_the_last_trusted_frame_is_carried_from_it_alone(self):
+        lingbot = dict(p=at(0), q=at(2), b=at(3))
+        pose = load_script().carry_from_trusted(3., lingbot['b'], dict(p=(0., at(0)), q=(2., at(5))), lingbot, 1.)
+        self.assertAlmostEqual(pose[0, 3], 6.)
+
+
 if __name__ == '__main__':
     unittest.main()
