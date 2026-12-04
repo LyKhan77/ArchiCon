@@ -118,5 +118,16 @@ class BridgeVerdictTests(unittest.TestCase):
                          dict(placed=1, bridge_accepted=1, bridge_unverified=1, pose_only=2))
 
 
+class PathTests(unittest.TestCase):
+    def test_step_within_the_fastest_group_motion_passes(self):
+        self.assertEqual(load_script().path_breaks([0, 1, 2], [[0, 0, 0], [1, 0, 0], [2, 0, 0]], 1.), [])
+
+    def test_jump_beyond_it_is_a_break(self):
+        self.assertEqual(load_script().path_breaks([0, 1, 2], [[0, 0, 0], [1, 0, 0], [4.5, 0, 0]], 1.), [1])
+
+    def test_a_long_time_gap_allows_a_longer_step(self):
+        self.assertEqual(load_script().path_breaks([0, 1, 4], [[0, 0, 0], [1, 0, 0], [4.5, 0, 0]], 1.), [])
+
+
 if __name__ == '__main__':
     unittest.main()

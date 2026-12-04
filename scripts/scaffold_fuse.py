@@ -124,6 +124,16 @@ def frames_by_source(records, bridge_rows):
     return counts
 
 
+def path_breaks(times, centres, speed):
+    """Indices k where the camera path jumps: |c[k+1] - c[k]| beyond `speed` (the job's fastest in-group camera
+    speed, Phase 2 `continuity_speed`) x (time gap + median positive frame interval), the bound the Phase 2
+    continuity check uses."""
+    dt = np.diff(np.asarray(times, float))
+    step = np.linalg.norm(np.diff(np.asarray(centres, float), axis=0), axis=1)
+    bound = speed * (dt + float(np.median(dt[dt > 0])))
+    return np.flatnonzero(step > bound).tolist()
+
+
 def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -285,6 +295,9 @@ def main(argv=None):
     phase2 = ROOT / args.phase2
     poses, phase2_report = np.load(phase2 / 'poses.npz'), json.loads((phase2 / 'report.json').read_text())
     max_distance, voxel = phase2_report['edges']['max_distance'], phase2_report['edges']['voxel']
+    speed = phase2_report.get('continuity_speed')
+    if speed is None:
+        raise SystemExit(f'{args.phase2} has no continuity_speed; rerun Phase 2 with the current scaffold_place_refine.py')
     root = phase2_report['placement']['root']
     frames = Frames(directory, poses)
     stages = json.loads((directory / 'stages.json').read_text())
@@ -449,6 +462,22 @@ def main(argv=None):
         placed.append(dict(tables[cid][frames.ids[k]], component=cid, c2w=np.linalg.inv(full(frames.w2c[k]))))
     root_table = next(iter(tables[root].values()))
     records = all_cameras(lingbot, placed, root, root_table['K'], root_table['image_size'], plan['times'], set(bridges))
+    # One traversal: the path over every camera must not jump beyond the job's own camera motion.
+    path_times = [plan['times'][r['frame_id']] for r in records]
+    path_centres = np.array([np.asarray(r['c2w'])[:3, 3] for r in records])
+    steps = np.linalg.norm(np.diff(path_centres, axis=0), axis=1)
+    breaks = path_breaks(path_times, path_centres, speed)
+    dt = np.diff(path_times); median_dt = float(np.median(dt[dt > 0]))
+    worst = int(np.argmax(steps))
+    path = dict(continuity_speed=speed, max_step=round(float(steps[worst]), 4),
+                bound_at_max=round(speed * (dt[worst] + median_dt), 4),
+                breaks=[dict(frames=[records[k]['frame_id'], records[k + 1]['frame_id']], step=round(float(steps[k]), 4),
+                             bound=round(speed * (dt[k] + median_dt), 4)) for k in breaks])
+    if breaks:  # report kept as evidence; no component.json, so no tour is built from a broken path
+        (out / 'report.json').write_text(json.dumps(dict(stage='scaffold_fusion', job=args.job, root=root, path=path,
+                                                         bridges=bridge_rows, meshes=mesh_report), indent=1, default=float))
+        raise SystemExit(f'Path discontinuous: {len(breaks)} step(s) beyond the job\'s camera motion, worst '
+                         f'{path["max_step"]} > {path["bound_at_max"]}; see {out.relative_to(ROOT)}')
     (out / 'undistorted').mkdir()
     camera_file = out / 'undistorted/cameras.json'
     camera_file.write_text(json.dumps(dict(schema_version=1, pose_convention='OpenCV c2w; +x right, +y down, +z forward',
@@ -480,7 +509,7 @@ def main(argv=None):
                                                                           for k, v in sorted(masked.items())}),
                   bridges=bridge_rows, model_neighbours=neighbours, bridges_accepted=sum(r['accepted'] for r in bridge_rows),
                   bridges_unverified=sum(r['verdict'] == 'unverified' for r in bridge_rows),
-                  frames_by_source=frames_by_source(records, bridge_rows),
+                  frames_by_source=frames_by_source(records, bridge_rows), path=path,
                   unverified=dict(frames=[r['frame_id'] for r in bridge_rows if r['verdict'] == 'unverified'],
                                   integrated_pixel_share=round(unverified_pixels / max(1, integrated_pixels), 4)),
                   meshes=mesh_report,
