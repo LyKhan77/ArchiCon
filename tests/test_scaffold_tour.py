@@ -28,5 +28,15 @@ class DivisorBudgetTests(unittest.TestCase):
             script.divisor_for_budget(100, 400 * MB)
 
 
+class TourConfigTests(unittest.TestCase):
+    def test_tour_has_exactly_one_component_even_when_bundle_has_more(self):
+        bundle = dict(components=[dict(id='main'), dict(id='component_004')], coverage={})
+        scaffold = dict(id='scaffold', source_component_ids=['main'])
+        config = load_script().tour_config(dict(input_video='v.MOV'), 'job', scaffold, bundle, 700.)
+        self.assertEqual([c['id'] for c in config['components']], ['scaffold'])
+        self.assertNotIn('terpisah gagal', ' '.join(config['limitations']))
+        self.assertEqual(config['viewer_voxel_divisor'], 700.)
+
+
 if __name__ == '__main__':
     unittest.main()
