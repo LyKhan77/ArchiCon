@@ -131,6 +131,23 @@ class CameraGroupTests(unittest.TestCase):
             np.testing.assert_allclose(script.centre(frames['w2c'][k]), c2w[int(fid[1:])][:3, 3], atol=1e-6)
 
 
+class ContinuityTests(unittest.TestCase):
+    def walk(self, offset):
+        # component_003 takes the first 5 frames, main the next 10: a frame every .35 s, .1 apart along x.
+        times = np.arange(15) * .35
+        centres = np.c_[np.arange(15) * .1, np.zeros(15), np.zeros(15)]
+        centres[:5] += offset
+        return times, centres, np.array(['component_003'] * 5 + ['main'] * 10)
+
+    def test_group_the_camera_would_have_to_jump_to_is_discontinuous(self):
+        times, centres, labels = self.walk([0, 2.3, 0])  # lantai2 at keyframe interval 16: 2.35 m in .82 s
+        self.assertEqual(load_script().discontinuous_groups(times, centres, centres, labels, 'main'), ['component_003'])
+
+    def test_offset_within_one_frame_of_the_fastest_motion_is_continuous(self):
+        times, centres, labels = self.walk([0, .15, 0])
+        self.assertEqual(load_script().discontinuous_groups(times, centres, centres, labels, 'main'), [])
+
+
 class SecondChanceTests(unittest.TestCase):
     def frames(self, candidate_offset):
         # A wall at z = 2 seen by five cameras in time order; the candidate's camera may sit too far back.

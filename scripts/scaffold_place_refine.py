@@ -40,6 +40,24 @@ def placement_consistent(after):
     return junction['within_5pct'] >= JUNCTION_FRACTION * after['sequence']['gap1']['within_5pct']
 
 
+def discontinuous_groups(times, motion, centres, labels, root):
+    """Non-root groups the camera would have to jump to: frames adjacent in time across groups lie farther apart than
+    the fastest camera motion inside any group (`motion`, the unrefined placement) covers in their time gap plus one
+    median frame interval. Catches misplacement where no depth overlap is left to show it."""
+    t, labels = np.asarray(times, float), np.asarray(labels)
+    dt = np.diff(t)
+    moved = np.linalg.norm(np.diff(np.asarray(motion, float), axis=0), axis=1)
+    inside = (labels[:-1] == labels[1:]) & (dt > 0)
+    if not inside.any():
+        return []
+    reach = float(np.max(moved[inside] / dt[inside])) * (dt + float(np.median(dt[dt > 0])))
+    jump = np.linalg.norm(np.diff(np.asarray(centres, float), axis=0), axis=1)
+    broken = set()
+    for k in np.flatnonzero((labels[:-1] != labels[1:]) & (jump > reach)):
+        broken |= {str(labels[k]), str(labels[k + 1])} - {root}
+    return sorted(broken)
+
+
 def centre(w2c):
     E = np.asarray(w2c, float)[:3]
     return -E[:, :3].T @ E[:, 3]
@@ -93,9 +111,10 @@ def shared_camera_groups(components):
                           for cid, (_, d) in components.items()})
 
 
-def place(components, lingbot, groups, include=(), overrides=None):
-    """Accepted components, plus the members of the second-chance groups in `include`, mapped into the root world (a
-    candidate group's placement may be corrected by `overrides`, e.g. from global registration).
+def place(components, lingbot, groups, include=(), overrides=None, exclude=()):
+    """Accepted components, plus the members of the second-chance groups in `include`, less the groups in `exclude`,
+    mapped into the root world (a candidate group's placement may be corrected by `overrides`, e.g. from global
+    registration).
 
     Frames are labelled by camera group, one rigid body for refinement; `component` keeps the depth run of each frame.
     """
@@ -104,6 +123,8 @@ def place(components, lingbot, groups, include=(), overrides=None):
     rows = []
     for cid in placed['accepted'] + [c for c in placed['candidates'] if placed['group'][c] in include]:
         d, group = components[cid][1], placed['group'][cid]
+        if group in exclude:
+            continue
         matrix = placed['to_root'][cid] if cid in placed['to_root'] else (overrides or {}).get(group, np.eye(4)) @ placed['candidates'][cid]
         grid = components[placed['root']][1]['depth'].shape[1:]  # a component may have its own DA3 grid
         for k, fid in enumerate(d['frame_ids']):
@@ -330,8 +351,8 @@ def main(argv=None):
     lingbot = lingbot_centres(predictions, manifest)
     groups = shared_camera_groups(components)  # components sharing validated cameras are placed as one body
 
-    def run(include, overrides=None):
-        placed, frames = place(components, lingbot, groups, include, overrides)
+    def run(include, overrides=None, exclude=()):
+        placed, frames = place(components, lingbot, groups, include, overrides, exclude)
         depth, K, w2c, labels = frames['depth'], frames['K'], frames['w2c'], frames['labels']
         valid = np.where(np.isfinite(depth) & (depth > 0), depth, np.nan)
         median_depth = np.nanmedian(valid.reshape(len(depth), -1), axis=1)
@@ -365,10 +386,18 @@ def main(argv=None):
     passed = [c for c in candidates if verdicts[c]['accepted']]
     if passed != candidates:
         placed, frames, pairs, before, segments, refined, edges = run(passed, overrides)
+    # Continuity: a group the camera would have to jump to stays separate, and the rest is refined again without it.
+    broken = []
+    while found := discontinuous_groups(frames['times'], [centre(E) for E in frames['w2c']], [centre(E) for E in refined],
+                                        frames['labels'], placed['root']):
+        broken += found
+        placed, frames, pairs, before, segments, refined, edges = run(passed, overrides, broken)
     labels = frames['labels']
     after = measure(frames['depth'], frames['K'], refined, pairs, labels)
-    accepted = placed['accepted'] + [c for c in placed['candidates'] if placed['group'][c] in passed]
+    accepted = [c for c in placed['accepted'] + [c for c in placed['candidates'] if placed['group'][c] in passed]
+                if placed['group'][c] not in broken]
     rejected = {c: r for c, r in placed['rejected'].items() if placed['group'][c] not in passed}
+    rejected.update({c: 'discontinuous' for c, g in placed['group'].items() if g in broken})
     total = sum(len(d['frame_ids']) for _, d in components.values())
     report = dict(job=args.job, depth_runs={cid: run_id for cid, (run_id, _) in components.items()},
                   predictions=str(args.predictions), predictions_sha256=hashlib.sha256(predictions.read_bytes()).hexdigest(),
