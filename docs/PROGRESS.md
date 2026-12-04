@@ -1,5 +1,57 @@
 # Progres eksekusi — 26 Oktober 2026
 
+### Fix: joined area placed at the wrong position — 4 December 2026
+
+**What the user reported.**
+- In the floor-plan view of lantai2 at interval 16 (`phase3-006`), the joined area sat in the wrong place.
+- The camera path crossed over to reach it.
+
+**Cause.**
+- Adjacent COLMAP components register 20 frames in common. This holds for lantai2, lantai3 and workshop.
+- The base job's S06G alignment validates those shared cameras.
+- The scaffold ignored them and placed every component through LingBot alone.
+- At interval 16, LingBot put `component_002` several metres from `component_001`, the component it shares frames with.
+- Refinement then moved `component_001` 2.5 m onto `main` and left `component_002` behind.
+  - The 40 time-adjacent pairs between the two lost all overlap; the path jumped 3–5 m.
+- The junction gate counts only pairs that overlap, so the run passed.
+
+**Fixes.**
+- `66fb68e`: components joined by validated shared cameras (`build_alignment`, 2% / 3°) form one rigid group with exact transforms.
+  - LingBot places each group once; refinement treats it as one body.
+  - Each frame keeps its own depth run.
+- `fae31ab`: a group stays separate (reason `discontinuous`) when the path would have to jump to it.
+  - A time-adjacent pair across groups may lie at most as far apart as the fastest motion inside any group covers in its time gap plus one median frame interval.
+  - This catches misplacement where no depth overlap is left.
+
+**Placement after the fix.**
+
+| Job | Groups | Result |
+|---|---|---|
+| lantai2, interval 16 (`phase2-011`) | `main` + `component_001` + `component_002`; `component_003` | `component_003` (13 frames, first 6 s) is separate: LingBot put it 2.35 m away across 0.82 s. At interval 8 it is 0.07 m. |
+| lantai3, interval 8 (`phase2-013`) | `main` + `component_003`; `component_001` + `component_002`; `component_004` | `component_003` now joins through shared cameras; `component_004` is rejected on residual, as before; path max step 0.37 m |
+| lantai3, interval 16 | — | Still rejected by the junction gate (8.6% against 96.6%) |
+| workshop (`phase2-003`) | `main` + `component_001`; `component_002` | All accepted. The 7.9 m step at 8 s, which bridges fill, was there before. |
+
+- Shared-camera placement agrees better than LingBot followed by ICP, measured in lantai2's overlap window (119–126 s, pairs less than 1 s apart, within 5%):
+  - `main` against `component_001`: 87.7% (`phase2-002`: 76.1%).
+  - Two depth runs of the same image: 94.4% (`phase2-002`: 76.1%).
+
+**Lantai2 at interval 16 after the fix** (`phase3-007`, `tour-001.html` 80.4 MiB).
+
+| Measure | `phase3-006` (wrong position) | `phase3-007` |
+|---|---|---|
+| Worlds | 1 | 2 (`component_003` separate) |
+| Path steps over 1 m (tour cameras) | 4, largest 5.16 m | 1, 1.36 m (bridges at the end of the video, 1.8 s apart) |
+| Second surface at fixed limits (p90) | 0.76% within 0.19 m; 9.2% at 0.19–0.6 m | 0.94%; 10.5% |
+| Holes, all frames (median / p90) | 0.3% / 2.8% | 0.8% / 6.8% |
+| Holes, frames 1–20 (p90) | 9.2% | 24.8% |
+
+**Side effect on holes.**
+- The fuse ownership `reach` is Phase 2's `max_distance`: 3 × the median revisit error × the median depth.
+- Before the fix, LingBot placed `component_001` slightly apart from `main`. Frames in their overlap window then zigzagged, and counted as revisits that agreed well, so `reach` was 0.04 m.
+- With exact placement, only the real revisits remain: 4 pairs, 2–6% overlap, 3–21% error. `reach` is now 0.61 m.
+- Ownership therefore drops more: the kept fraction falls from 0.872 to 0.822. This is open.
+
 ### Hardening: LingBot GPU budget, memory lever, placement gate — 3 December 2026
 
 **GPU budget enforced** (`0acb7e1`).
