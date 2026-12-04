@@ -99,6 +99,7 @@ configs/masks_l2bp3_entry.json
 configs/room_tour.json
 scripts/export_room_tour.py
 scripts/lingbot_pilot.py
+scripts/lingbot2_infer.py
 src/room_reconstruction/floorplan.py
 tests/test_floorplan.py
 tests/test_floorplan_export.py
@@ -107,6 +108,7 @@ tests/test_multiview_gpu.py
 tests/test_meshing_gpu.py
 tests/test_mesh_topology.py
 tests/test_lingbot_pilot.py
+tests/test_lingbot2_infer.py
 web/.gitignore
 web/package.json
 web/package-lock.json

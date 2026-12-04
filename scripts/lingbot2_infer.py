@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""LingBot-Map v2 pose inference on a job's frame folder, written in the v1 `predictions.npz` format.
+
+Experiment only (3D Survey Site pilot); not a pipeline stage. Runs on the server with .venv-lingbot2 (Python 3.11,
+torch 2.8.0+cu128, FlashInfer) and CUDA_HOME set to a CUDA >= 12.8 toolkit, which FlashInfer needs to JIT-compile its
+SM 120 kernels. Pose only: the scaffold reads `names` and `extrinsic_w2c`, and DA3 stays the depth
+source. Licence: CC BY-NC 4.0 (code and weights) and FAIR Noncommercial (DINOv3 encoder); ArchiCon is internal and
+non-commercial.
+"""
+from pathlib import Path
+
+
+def input_size(width, height):
+    """(width, height) the stream sees: 512 x 288 for landscape, 288 x 512 for portrait, so nothing is cropped away."""
+    return (288, 512) if height > width else (512, 288)
+
+
+def to_predictions(groups, image_paths):
+    """v2 prediction groups ({raw_indices, poses_c2w, intrinsics}) as v1 arrays: one pose per input frame, by raw index.
+
+    The first prediction of a frame wins (the prefix group and a later group may both hold it); a frame without any
+    prediction raises instead of shifting the names of the frames after it."""
+    import numpy as np
+    c2w, K = {}, {}
+    for group in groups:
+        for raw, pose, intrinsic in zip(np.asarray(group['raw_indices']).tolist(), group['poses_c2w'], group['intrinsics']):
+            if raw not in c2w:
+                c2w[raw], K[raw] = np.asarray(pose, float), np.asarray(intrinsic, float)
+    missing = sorted(set(range(len(image_paths))) - set(c2w))
+    if missing:
+        raise ValueError(f'No v2 prediction for frame indices {missing[:10]} ({len(missing)} missing)')
+    order = range(len(image_paths))
+    return dict(names=np.array([Path(image_paths[k]).name for k in order]),
+                extrinsic_w2c=np.stack([np.linalg.inv(c2w[k])[:3, :4] for k in order]).astype(np.float32),
+                intrinsic=np.stack([K[k] for k in order]).astype(np.float32))
+
+
+def next_attempt(attempt):
+    """Settings after a CUDA OOM: compile off first (CUDA graphs hold memory), then keyframe interval 2, then give up.
+    Spec: interval 2 only where interval 1 does not fit."""
+    if attempt['compile']:
+        return dict(attempt, compile=False)
+    if attempt['keyframe_interval'] < 2:
+        return dict(attempt, keyframe_interval=2)
+    return None
+
+
+ROOT = Path(__file__).resolve().parents[1]
+REPO = 'robbyant/lingbot-map-v2-base-streaming'
+REVISION = 'b089a8a9a0899aadfcff2a632effd4abe78913aa'  # 2026-12-02; load_model verifies the SHA-256 in config.json
+
+
+def _array(value):
+    import numpy as np
+    return value.detach().float().cpu().numpy() if hasattr(value, 'detach') else np.asarray(value)
+
+
+def infer(args):
+    import fcntl
+    import json
+    import os
+    import sys
+    import time
+    import numpy as np
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    from lingbot_pilot import memory_fraction, workspace
+    if not args.gpu.startswith('GPU-'):
+        raise ValueError('GPU UUID required')
+    os.environ['CUDA_VISIBLE_DEVICES'] = args.gpu  # before torch initialises CUDA
+    frames, out = workspace(args.frames), workspace(args.output, exists=False)
+    lock = ROOT / 'outputs/.locks' / f'{args.gpu}.lock'; lock.parent.mkdir(parents=True, exist_ok=True)
+    stream_lock = lock.open('a+')
+    try:
+        fcntl.flock(stream_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise RuntimeError('GPU busy: ' + str(lock))
+    import torch
+    from PIL import Image
+    from lingbot_map2.models import load_model
+    from lingbot_map2.utils.checkpoint import CheckpointConfig, hub_checkpoint
+    from lingbot_map2.utils.load_fn import image_paths, uniform_keyframe_ids
+    checkpoint, config = hub_checkpoint(REPO, revision=REVISION, local_files_only=True)
+    spec = CheckpointConfig.read(config)
+    paths = image_paths(str(frames), None)
+    source = Image.open(paths[0]).size
+    width, height = input_size(*source)
+    # Spec frame limits: interval 1 up to the keyframe capacity (1024), interval 2 up to twice that, beyond: refuse.
+    if len(paths) > 2 * spec.max_frames:
+        raise ValueError(f'{len(paths)} frames exceed twice the v2 keyframe capacity ({spec.max_frames}); out of scope')
+    torch.cuda.set_per_process_memory_fraction(memory_fraction(args.budget_gib, torch.cuda.get_device_properties(0).total_memory), 0)
+    # Compile off: inductor builds a C helper against Python.h, and the server has no python3.11-dev (no sudo).
+    attempt, attempts = dict(keyframe_interval=1 if len(paths) <= spec.max_frames else 2, compile=False), []
+    while True:
+        model = None
+        try:
+            torch.cuda.empty_cache(); torch.cuda.reset_peak_memory_stats()
+            start = time.monotonic()
+            torch.manual_seed(42)
+            model = load_model(checkpoint, config=config, device='cuda:0', depth=False, width=width, height=height,
+                               compile=attempt['compile'])
+            keyframes = set(uniform_keyframe_ids(len(paths), prefix=spec.scale_frames, interval=attempt['keyframe_interval']))
+            if attempt['compile'] and len(paths) > spec.scale_frames:
+                model.warmup(paths[:spec.scale_frames + 2])
+            groups, written = [], 0
+            with model.create_stream() as stream:
+                for raw, path in enumerate(paths):
+                    prediction = stream.online(path, persistent=raw in keyframes)
+                    if prediction is None:
+                        continue
+                    count = len(prediction['poses_c2w'])
+                    groups.append(dict(raw_indices=np.arange(written, written + count),
+                                       poses_c2w=_array(prediction['poses_c2w']), intrinsics=_array(prediction['intrinsics'])))
+                    written += count
+            seconds = time.monotonic() - start
+            break
+        except torch.cuda.OutOfMemoryError as exc:
+            attempts.append(dict(attempt, result='cuda_oom', reason=str(exc)[:300]))
+            del model
+            torch.cuda.empty_cache()
+            attempt = next_attempt(attempt)
+            if attempt is None:
+                raise
+    peak = torch.cuda.max_memory_reserved() / 1024 ** 3
+    arrays = to_predictions(groups, [str(p) for p in paths])
+    out.mkdir(parents=True)
+    np.savez(out / 'predictions.npz', **arrays)
+    report = dict(stage='lingbot2_infer', model='lingbot-map-v2', repo=REPO, revision=REVISION, frames=args.frames,
+                  frame_count=len(paths), source_size=list(source), input_size=[width, height],
+                  keyframe_interval=attempt['keyframe_interval'], compile=attempt['compile'], depth=False, attempts=attempts,
+                  inference_seconds=round(seconds, 1), frames_per_second=round(len(paths) / seconds, 2),
+                  gpu_peak_reserved_gib=round(peak, 2), gpu_budget_gib=args.budget_gib, within_budget=peak <= args.budget_gib,
+                  scale='arbitrary (not metric)', intrinsics='predicted, at the input size', saved=sorted(arrays))
+    (out / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
+    print(json.dumps(report))
+
+
+def main(argv=None):
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--frames', required=True, help='frame folder, relative to the repository root')
+    parser.add_argument('--output', required=True, help='new output directory, relative to the repository root')
+    parser.add_argument('--gpu', required=True, help='GPU UUID')
+    parser.add_argument('--budget-gib', type=float, default=14)
+    infer(parser.parse_args(argv))
+
+
+if __name__ == '__main__':
+    main()
