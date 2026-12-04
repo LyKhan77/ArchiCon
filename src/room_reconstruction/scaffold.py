@@ -1,12 +1,13 @@
 """LingBot scaffold: place COLMAP camera components in one world and split the trajectory into visit segments.
 
-Each component is fitted to the continuous LingBot trajectory (Sim3 on camera centres, trimmed by MAD) and
-mapped into the largest component's world. A component is accepted only when its residual is within three
-times the root component's own residual; others stay separate. NumPy only.
+Components that share validated cameras form one rigid group (the job's own shared-camera alignment). Each group is
+fitted to the continuous LingBot trajectory (Sim3 on camera centres, trimmed by MAD) and mapped into the largest
+component's world. A group is accepted only when its residual is within three times the root group's own residual;
+others stay separate. NumPy only.
 """
 import numpy as np
 
-from .alignment import fit_similarity
+from .alignment import build_alignment, fit_similarity
 
 MAD_TO_SIGMA = 1.4826
 SIGMAS = 3
@@ -31,33 +32,66 @@ def trimmed_similarity(source, target):
     return fit, inliers, float(np.sqrt(np.mean(residual[inliers] ** 2)))
 
 
-def place_components(lingbot, components):
-    """Map each component into the root (largest) component's world through the LingBot trajectory."""
-    root = max(components, key=lambda cid: (len(components[cid]), cid == 'main'))
-    fits, rejected = {}, {}
-    for cid, centres in components.items():
+def _by_size(components):
+    """Component ids, largest first ('main' first among equals): the first is the root."""
+    return sorted(components, key=lambda cid: (len(components[cid]), cid == 'main'), reverse=True)
+
+
+def camera_groups(cameras):
+    """Components joined by validated shared cameras: {cid: (anchor, Sim3 from cid's world to the anchor's)}.
+
+    `cameras` is {cid: [dict(frame_id, timestamp_seconds, c2w)]}. Anchors are taken largest first, so the root anchors
+    its own group; a component without validated shared cameras is a group of one.
+    """
+    remaining, groups = _by_size(cameras), {}
+    while remaining:
+        alignment = build_alignment({cid: cameras[cid] for cid in remaining}, remaining[0])
+        for cid in alignment['aligned_components']:
+            groups[cid] = (remaining[0], np.asarray(alignment['component_to_root'][cid], float))
+        remaining = [cid for cid in remaining if cid not in groups]
+    return groups
+
+
+def place_components(lingbot, components, groups=None):
+    """Map each component into the root (largest) component's world: its camera group (default: itself) through the
+    LingBot trajectory, then the group's own shared-camera transform."""
+    groups = groups or {cid: (cid, np.eye(4)) for cid in components}
+    bodies = {}
+    for cid in _by_size(components):  # a shared frame keeps the larger component's centre (they agree on it)
+        anchor, M = groups[cid]
+        body = bodies.setdefault(anchor, {})
+        for k, c in components[cid].items():
+            body.setdefault(k, M[:3, :3] @ np.asarray(c, float) + M[:3, 3])
+    root = groups[_by_size(components)[0]][0]
+    fits, reasons = {}, {}
+    for anchor, centres in bodies.items():
         shared = sorted(set(centres) & set(lingbot))
         try:
             source = np.array([centres[k] for k in shared]); target = np.array([lingbot[k] for k in shared])
             S, inliers, rms = trimmed_similarity(source, target)
         except ValueError as exc:
-            rejected[cid] = str(exc)
+            reasons[anchor] = str(exc)
             continue
-        fits[cid] = dict(S=S, frames=len(shared), inliers=int(inliers.sum()), rms_rel=rms / max(_extent(target), 1e-12))
+        fits[anchor] = dict(S=S, frames=len(shared), inliers=int(inliers.sum()), rms_rel=rms / max(_extent(target), 1e-12),
+                            members=[cid for cid in components if groups[cid][0] == anchor])
     if root not in fits:
-        raise ValueError('Root component could not be fitted to the LingBot trajectory: ' + rejected[root])
+        raise ValueError('Root component could not be fitted to the LingBot trajectory: ' + reasons[root])
     limit = max(SIGMAS * fits[root]['rms_rel'], RELATIVE_FLOOR)
-    to_root, accepted, candidates = {}, [], {}
+    to_root, accepted, rejected, candidates = {}, [], {}, {}
     root_inverse = np.linalg.inv(fits[root]['S'])
-    for cid, fit in fits.items():
-        if cid != root and fit['rms_rel'] > limit:
+    for cid in components:
+        anchor, M = groups[cid]
+        if anchor not in fits:
+            rejected[cid] = reasons[anchor]
+        elif anchor != root and fits[anchor]['rms_rel'] > limit:
             rejected[cid] = 'residual'
-            candidates[cid] = root_inverse @ fit['S']  # second chance: refinement may still close its junctions
-            continue
-        to_root[cid] = np.eye(4) if cid == root else root_inverse @ fit['S']
-        accepted.append(cid)
+            candidates[cid] = root_inverse @ fits[anchor]['S'] @ M  # second chance: refinement may still close its junctions
+        else:
+            to_root[cid] = M if anchor == root else root_inverse @ fits[anchor]['S'] @ M
+            accepted.append(cid)
     return dict(root=root, to_root=to_root, accepted=accepted, rejected=rejected, candidates=candidates,
-                fit={cid: {k: v for k, v in fit.items() if k != 'S'} for cid, fit in fits.items()})
+                group={cid: groups[cid][0] for cid in components},
+                fit={anchor: {k: v for k, v in fit.items() if k != 'S'} for anchor, fit in fits.items()})
 
 
 def transform_frame(w2c, S):

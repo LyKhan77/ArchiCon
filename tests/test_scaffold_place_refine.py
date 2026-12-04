@@ -105,6 +105,32 @@ class GridTests(unittest.TestCase):
         self.assertIs(same, depth); np.testing.assert_allclose(K3, K)
 
 
+class CameraGroupTests(unittest.TestCase):
+    def test_components_sharing_cameras_move_as_one_body_and_keep_their_depth_source(self):
+        # main and component_001 register frames 6-11 in both worlds; LingBot drifts far over component_001's own frames.
+        rng = np.random.default_rng(2); c2w = []
+        for _ in range(18):
+            q, r = np.linalg.qr(rng.normal(size=(3, 3))); q = q * np.sign(np.diag(r)); q = q if np.linalg.det(q) > 0 else -q
+            E = np.eye(4); E[:3, :3] = q; E[:3, 3] = rng.normal(size=3) * 3; c2w.append(E)
+        S = np.diag([.5, .5, .5, 1.]); S[:3, 3] = [1, 2, 3]  # component_001 world -> main world
+        def component(ids, M):
+            w2c = np.stack([np.linalg.inv(np.linalg.inv(M) @ c2w[k] @ np.diag([M[0, 0]] * 3 + [1]))[:3] for k in ids])
+            n = len(ids)
+            return dict(frame_ids=[f'f{k:02d}' for k in ids], times=np.array(ids, float), w2c=w2c,
+                        depth=np.ones((n, 4, 4), np.float32), K=np.stack([np.eye(3)] * n))
+        components = dict(main=('run_main', component(range(0, 12), np.eye(4))),
+                          component_001=('run_001', component(range(6, 18), S)))
+        lingbot = {f'f{k:02d}': c2w[k][:3, 3] + (rng.normal(size=3) * 5 if k >= 12 else 0) for k in range(18)}
+        script = load_script()
+        groups = script.shared_camera_groups(components)
+        placed, frames = script.place(components, lingbot, groups)
+        self.assertEqual(sorted(placed['accepted']), ['component_001', 'main'])
+        self.assertEqual(set(frames['labels']), {'main'})  # one body for refinement
+        self.assertEqual(sorted(set(frames['component'])), ['component_001', 'main'])  # depth still read from its own run
+        for k, fid in enumerate(frames['frame_ids']):
+            np.testing.assert_allclose(script.centre(frames['w2c'][k]), c2w[int(fid[1:])][:3, 3], atol=1e-6)
+
+
 class SecondChanceTests(unittest.TestCase):
     def frames(self, candidate_offset):
         # A wall at z = 2 seen by five cameras in time order; the candidate's camera may sit too far back.

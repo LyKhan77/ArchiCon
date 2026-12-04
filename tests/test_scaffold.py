@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from room_reconstruction.scaffold import place_components, split_segments, transform_frame, trimmed_similarity
+from room_reconstruction.scaffold import camera_groups, place_components, split_segments, transform_frame, trimmed_similarity
 
 
 def random_sim3(scale=2.0, angle=30.0, shift=(1., -2., .5)):
@@ -25,6 +25,23 @@ def scene(noise=None, seed=1):
         components[cid] = {k: inverse[:3, :3] @ (lingbot[k] + rng.normal(0, sigma, 3) * (sigma > 0)) + inverse[:3, 3]
                            for k in keys}
     return lingbot, components, ids
+
+
+def rotation(rng):
+    q, r = np.linalg.qr(rng.normal(size=(3, 3)))
+    q = q * np.sign(np.diag(r))
+    return q if np.linalg.det(q) > 0 else -q
+
+
+def camera_rows(poses, ids, S=np.eye(4)):
+    """Camera rows of the frames `ids` as a component sees them: world points X appear as inverse(S) X."""
+    scale = np.cbrt(np.linalg.det(S[:3, :3])); inverse = np.linalg.inv(S); rows = []
+    for k in ids:
+        c2w = np.eye(4)
+        c2w[:3, :3] = (S[:3, :3] / scale).T @ poses[k][:3, :3]
+        c2w[:3, 3] = inverse[:3, :3] @ poses[k][:3, 3] + inverse[:3, 3]
+        rows.append(dict(frame_id=f'f{k:03d}', timestamp_seconds=float(k), c2w=c2w))
+    return rows
 
 
 class ScaffoldTests(unittest.TestCase):
@@ -71,6 +88,32 @@ class ScaffoldTests(unittest.TestCase):
         placed = place_components(lingbot, {'main': components['main'], 'component_004': two})
         self.assertIn('component_004', placed['rejected'])
         self.assertNotIn('component_004', placed['to_root'])
+
+    def test_camera_groups_join_components_through_validated_shared_cameras(self):
+        rng = np.random.default_rng(4); poses = []
+        for _ in range(60):
+            c2w = np.eye(4); c2w[:3, :3] = rotation(rng); c2w[:3, 3] = rng.normal(size=3) * 4; poses.append(c2w)
+        S = random_sim3(.6, 50, (2, 1, -1))
+        groups = camera_groups(dict(main=camera_rows(poses, range(0, 24)), component_001=camera_rows(poses, range(16, 36), S),
+                                    component_002=camera_rows(poses, range(45, 60))))
+        self.assertEqual({cid: anchor for cid, (anchor, _) in groups.items()},
+                         dict(main='main', component_001='main', component_002='component_002'))
+        np.testing.assert_allclose(groups['component_001'][1], S, atol=1e-6)  # component_001 world -> main world
+        np.testing.assert_allclose(groups['component_002'][1], np.eye(4))
+
+    def test_camera_group_is_placed_by_its_shared_cameras_not_by_lingbot(self):
+        lingbot, components, ids = scene()
+        pair = {k: components[k] for k in ('main', 'component_001')}
+        M, _, _ = trimmed_similarity(np.array([pair['component_001'][k] for k in ids[30:40]]),
+                                     np.array([pair['main'][k] for k in ids[30:40]]))
+        rng = np.random.default_rng(5); drifted = dict(lingbot)
+        for k in ids[40:60]:  # LingBot drifts where only component_001 sees the walk
+            drifted[k] = lingbot[k] + rng.normal(0, 3, 3)
+        self.assertEqual(place_components(drifted, pair)['rejected'], {'component_001': 'residual'})
+        placed = place_components(drifted, pair, groups=dict(main=('main', np.eye(4)), component_001=('main', M)))
+        self.assertEqual(sorted(placed['accepted']), ['component_001', 'main'])
+        self.assertEqual(placed['group'], dict(main='main', component_001='main'))
+        np.testing.assert_allclose(placed['to_root']['component_001'], M, atol=1e-9)
 
     def test_transform_frame_moves_centre_and_scales(self):
         w2c = np.eye(4); w2c[:3, 3] = [0, 0, -2]  # camera centre at (0, 0, 2)

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""LingBot scaffold Phase 2: place every camera component with LingBot, refine visit segments, measure revisits.
+"""LingBot scaffold Phase 2: place camera groups with LingBot, refine visit segments, measure revisits.
+
+Components that share validated cameras (the job's own shared-camera alignment) are one rigid group, placed once.
 
 Reads the job's S05 depth runs (never writes into them) and LingBot V1 predictions. Writes
 outputs/experiments/lingbot-scaffold/JOB/phase2-NNN/{report.json,poses.npz}. Run on the server with
@@ -20,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src')); sys.path.insert(0, str(ROOT / 'scripts'))
 
 from room_reconstruction.depth_consistency import find_revisits, pair_agreement, sequence_agreement  # noqa: E402
-from room_reconstruction.scaffold import place_components, split_segments, transform_frame  # noqa: E402
+from room_reconstruction.scaffold import camera_groups, place_components, split_segments, transform_frame  # noqa: E402
 from scaffold_scale_experiment import load_depth_run, revisit_summary  # noqa: E402
 
 JUNCTION_FRACTION = .5  # where components meet, depth agrees at least half as often as between consecutive frames
@@ -83,32 +85,43 @@ def to_grid(depth, K, shape):
     return depth[np.ix_(rows, cols)], scaled
 
 
-def place(components, lingbot, include=(), overrides=None):
-    """Accepted components, plus the second-chance candidates in `include`, mapped into the root world (a candidate's
-    matrix may be replaced by `overrides`, e.g. from global registration)."""
+def shared_camera_groups(components):
+    """Camera groups (scaffold.camera_groups) of the S05 depth runs' own cameras."""
+    return camera_groups({cid: [dict(frame_id=f, timestamp_seconds=float(t),
+                                     c2w=np.linalg.inv(np.vstack([np.asarray(E, float)[:3], [0, 0, 0, 1]])))
+                                for f, t, E in zip(d['frame_ids'], d['times'], d['w2c'])]
+                          for cid, (_, d) in components.items()})
+
+
+def place(components, lingbot, groups, include=(), overrides=None):
+    """Accepted components, plus the members of the second-chance groups in `include`, mapped into the root world (a
+    candidate group's placement may be corrected by `overrides`, e.g. from global registration).
+
+    Frames are labelled by camera group, one rigid body for refinement; `component` keeps the depth run of each frame.
+    """
     placed = place_components(lingbot, {cid: {f: centre(E) for f, E in zip(d['frame_ids'], d['w2c'])}
-                                        for cid, (_, d) in components.items()})
+                                        for cid, (_, d) in components.items()}, groups)
     rows = []
-    for cid in placed['accepted'] + [c for c in include if c in placed['candidates']]:
-        d = components[cid][1]
-        matrix = placed['to_root'][cid] if cid in placed['to_root'] else (overrides or {}).get(cid, placed['candidates'][cid])
+    for cid in placed['accepted'] + [c for c in placed['candidates'] if placed['group'][c] in include]:
+        d, group = components[cid][1], placed['group'][cid]
+        matrix = placed['to_root'][cid] if cid in placed['to_root'] else (overrides or {}).get(group, np.eye(4)) @ placed['candidates'][cid]
         grid = components[placed['root']][1]['depth'].shape[1:]  # a component may have its own DA3 grid
         for k, fid in enumerate(d['frame_ids']):
             w2c, scale = transform_frame(d['w2c'][k], matrix)
             depth, K = to_grid(d['depth'][k], d['K'][k], grid)
-            rows.append((d['times'][k], fid, cid, (depth * scale).astype(np.float32), K, w2c, scale))
+            rows.append((d['times'][k], fid, group, cid, (depth * scale).astype(np.float32), K, w2c, scale))
     rows.sort(key=lambda row: (row[0], row[1]))
     frames = dict(times=np.array([r[0] for r in rows]), frame_ids=[r[1] for r in rows], labels=np.array([r[2] for r in rows]),
-                  depth=np.stack([r[3] for r in rows]), K=np.stack([r[4] for r in rows]), w2c=np.stack([r[5] for r in rows]),
-                  scale=np.array([r[6] for r in rows]))
+                  component=np.array([r[3] for r in rows]), depth=np.stack([r[4] for r in rows]),
+                  K=np.stack([r[5] for r in rows]), w2c=np.stack([r[6] for r in rows]), scale=np.array([r[7] for r in rows]))
     return placed, frames
 
 
-def global_placement(components, lingbot, candidates, device):
-    """Re-place each candidate by global registration (FPFH + RANSAC, then ICP) of its cloud against the accepted
-    frames around it. Returns {cid: matrix} and diagnostics."""
+def global_placement(components, lingbot, groups, candidates, device):
+    """Re-place each candidate group by global registration (FPFH + RANSAC, then ICP) of its cloud against the accepted
+    frames around it. Returns {group: correction in the root world} and diagnostics."""
     from room_reconstruction.dense_refine import frames_cloud, global_register
-    _, base = place(components, lingbot)
+    _, base = place(components, lingbot, groups)
     depth, K, w2c = base['depth'], base['K'], base['w2c']
     valid = np.where(np.isfinite(depth) & (depth > 0), depth, np.nan)
     median_depth = np.nanmedian(valid.reshape(len(depth), -1), axis=1)
@@ -117,7 +130,7 @@ def global_placement(components, lingbot, candidates, device):
     max_distance = 3 * float(np.median(errors)) * float(np.nanmedian(median_depth))
     matrices, report = {}, {}
     for cid in candidates:
-        placed, frames = place(components, lingbot, [cid])
+        placed, frames = place(components, lingbot, groups, [cid])
         mine = frames['labels'] == cid
         # Accepted frames recorded just before and after the candidate (a window of its own duration): the place it
         # physically joins. A building-wide target lets RANSAC lock onto a look-alike room (repetitive interiors).
@@ -129,7 +142,7 @@ def global_placement(components, lingbot, candidates, device):
         result = global_register(frames_cloud(frames['depth'][mine], frames['K'][mine], frames['w2c'][mine], max_distance / 2, device),
                                  frames_cloud(depth[near], K[near], w2c[near], max_distance / 2, device),
                                  max_distance / 2, max_distance, device)
-        matrices[cid] = np.asarray(result['transform'], float) @ placed['candidates'][cid]
+        matrices[cid] = np.asarray(result['transform'], float)
         report[cid] = dict(coarse_fitness=round(result['coarse_fitness'], 3), fitness=round(result['fitness'], 3),
                            rmse=round(result['inlier_rmse'], 4), shift=round(float(np.linalg.norm(result['transform'][:3, 3])), 3),
                            target_frames=int(near.sum()), voxel=max_distance / 2)
@@ -315,9 +328,10 @@ def main(argv=None):
     predictions, manifest = ROOT / args.predictions, ROOT / args.manifest
     components = load_components(directory)
     lingbot = lingbot_centres(predictions, manifest)
+    groups = shared_camera_groups(components)  # components sharing validated cameras are placed as one body
 
     def run(include, overrides=None):
-        placed, frames = place(components, lingbot, include, overrides)
+        placed, frames = place(components, lingbot, groups, include, overrides)
         depth, K, w2c, labels = frames['depth'], frames['K'], frames['w2c'], frames['labels']
         valid = np.where(np.isfinite(depth) & (depth > 0), depth, np.nan)
         median_depth = np.nanmedian(valid.reshape(len(depth), -1), axis=1)
@@ -335,13 +349,14 @@ def main(argv=None):
 
     # Second chance: residual-rejected components join the refinement; those whose junctions do not reach the
     # accepted components' junction agreement are dropped and the run is repeated without them.
-    candidates = list(place_components(lingbot, {cid: {f: centre(E) for f, E in zip(d['frame_ids'], d['w2c'])}
-                                                 for cid, (_, d) in components.items()})['candidates'])
+    initial = place_components(lingbot, {cid: {f: centre(E) for f, E in zip(d['frame_ids'], d['w2c'])}
+                                          for cid, (_, d) in components.items()}, groups)
+    candidates = sorted({initial['group'][cid] for cid in initial['candidates']})
     overrides, registration = {}, {}
     if candidates:  # LingBot misplaces a rejected component by more than ICP reaches: register it globally first
         with FileLock(ROOT / 'outputs/.locks' / f'{uuid}.lock'):
             import open3d as o3d
-            overrides, registration = global_placement(components, lingbot, candidates,
+            overrides, registration = global_placement(components, lingbot, groups, candidates,
                                                        'CUDA:0' if o3d.core.cuda.is_available() else 'CPU:0')
     placed, frames, pairs, before, segments, refined, edges = run(candidates, overrides)
     verdicts = candidate_verdicts(frames, refined, frames['labels'], candidates) if candidates else {}
@@ -352,13 +367,13 @@ def main(argv=None):
         placed, frames, pairs, before, segments, refined, edges = run(passed, overrides)
     labels = frames['labels']
     after = measure(frames['depth'], frames['K'], refined, pairs, labels)
-    accepted = placed['accepted'] + passed
-    rejected = {c: r for c, r in placed['rejected'].items() if c not in passed}
+    accepted = placed['accepted'] + [c for c in placed['candidates'] if placed['group'][c] in passed]
+    rejected = {c: r for c, r in placed['rejected'].items() if placed['group'][c] not in passed}
     total = sum(len(d['frame_ids']) for _, d in components.values())
     report = dict(job=args.job, depth_runs={cid: run_id for cid, (run_id, _) in components.items()},
                   predictions=str(args.predictions), predictions_sha256=hashlib.sha256(predictions.read_bytes()).hexdigest(),
                   manifest=str(args.manifest),
-                  placement=dict(root=placed['root'], accepted=accepted, rejected=rejected, fit=placed['fit'],
+                  placement=dict(root=placed['root'], accepted=accepted, rejected=rejected, groups=placed['group'], fit=placed['fit'],
                                  second_chance=verdicts),
                   frames_placed=len(frames['frame_ids']), frames_total=total, revisit_pairs=len(pairs),
                   cross_component_pairs=sum(labels[i] != labels[j] for i, j in pairs),
@@ -370,7 +385,7 @@ def main(argv=None):
         raise SystemExit(f'Placement inconsistent: junction agreement {after["junction"]["within_5pct"]:.1%} '
                          f'below {JUNCTION_FRACTION:.0%} of consecutive frames ({after["sequence"]["gap1"]["within_5pct"]:.1%}); see {out.relative_to(ROOT)}')
     np.savez(out / 'poses.npz', frame_ids=np.array(frames['frame_ids']), w2c_refined=refined, depth_scale=frames['scale'],
-             component=labels, segment=segments)
+             component=frames['component'], segment=segments)
     print(out.relative_to(ROOT))
 
 
