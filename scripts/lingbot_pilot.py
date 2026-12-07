@@ -330,7 +330,7 @@ def fuse(args):
     stats = dict(full_vertices=len(display), full_triangles=len(full.faces), viewer_vertices=len(viewer.vertices),
                  viewer_triangles=len(viewer.faces))
     tour_files(out, 'lingbot-viewer.glb', bounds3, basis, c2w, data, workspace(args.manifest), floor, plan,
-               'LingBot-Map V1 · mesh TSDF', 'LingBot-Map V1-long pilot, mesh TSDF ArchiCon',
+               f'{args.label} · mesh TSDF', f'{args.label} pilot, mesh TSDF ArchiCon',
                ['Pilot eksperimen: pose dan depth LingBot-Map, digabung dengan TSDF CPU ArchiCon (filter S06, tanpa deteksi orang).',
                 'Skala relatif LingBot; arah atas dari rata-rata sumbu kamera.', 'Mesh viewer diringankan; mesh penuh: lingbot-mesh.glb.'],
                stats)
@@ -398,6 +398,7 @@ def main():
     draw.add_argument('--manifest', help='S02 frame_manifest.json; also writes tour-data.json and a points GLB')
     merge = sub.add_parser('fuse'); merge.add_argument('--predictions', required=True); merge.add_argument('--output', required=True)
     merge.add_argument('--manifest', required=True, help='S02 frame_manifest.json for frame IDs and timestamps')
+    merge.add_argument('--label', default='LingBot-Map V1', help='model name shown in the tour title')
     merge.add_argument('--confidence-quantile', type=float, default=.02); merge.add_argument('--voxel-divisor', type=float, default=100)
     args = parser.parse_args()
     dict(infer=infer, map=make_map, fuse=fuse)[args.action](args)

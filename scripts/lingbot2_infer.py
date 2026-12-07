@@ -35,18 +35,24 @@ def to_predictions(groups, image_paths):
     The first prediction of a frame wins (the prefix group and a later group may both hold it); a frame without any
     prediction raises instead of shifting the names of the frames after it."""
     import numpy as np
-    c2w, K = {}, {}
+    c2w, K, extra = {}, {}, {}
     for group in groups:
-        for raw, pose, intrinsic in zip(np.asarray(group['raw_indices']).tolist(), group['poses_c2w'], group['intrinsics']):
+        for i, (raw, pose, intrinsic) in enumerate(zip(np.asarray(group['raw_indices']).tolist(), group['poses_c2w'], group['intrinsics'])):
             if raw not in c2w:
                 c2w[raw], K[raw] = np.asarray(pose, float), np.asarray(intrinsic, float)
+                for key in ('depth', 'depth_conf', 'images'):  # full-v2 runs (--depth) keep depth and processed RGB
+                    if key in group:
+                        extra.setdefault(key, {})[raw] = np.asarray(group[key][i])
     missing = sorted(set(range(len(image_paths))) - set(c2w))
     if missing:
         raise ValueError(f'No v2 prediction for frame indices {missing[:10]} ({len(missing)} missing)')
     order = range(len(image_paths))
-    return dict(names=np.array([Path(image_paths[k]).name for k in order]),
-                extrinsic_w2c=np.stack([np.linalg.inv(c2w[k])[:3, :4] for k in order]).astype(np.float32),
-                intrinsic=np.stack([K[k] for k in order]).astype(np.float32))
+    arrays = dict(names=np.array([Path(image_paths[k]).name for k in order]),
+                  extrinsic_w2c=np.stack([np.linalg.inv(c2w[k])[:3, :4] for k in order]).astype(np.float32),
+                  intrinsic=np.stack([K[k] for k in order]).astype(np.float32))
+    for key, values in extra.items():
+        arrays[key] = np.stack([values[k] for k in order])
+    return arrays
 
 
 def next_attempt(attempt):
@@ -92,7 +98,9 @@ def infer(args):
     from PIL import Image
     from lingbot_map2.models import load_model
     from lingbot_map2.utils.checkpoint import CheckpointConfig, hub_checkpoint
-    from lingbot_map2.utils.load_fn import image_paths, uniform_keyframe_ids
+    from lingbot_map2.utils.load_fn import cover_resize, image_paths, uniform_keyframe_ids
+    if args.depth and args.rotate:
+        raise ValueError('--depth with --rotate is not supported: depth and images are not rotated back')
     checkpoint, config = hub_checkpoint(REPO, revision=REVISION, local_files_only=True)
     spec = CheckpointConfig.read(config)
     paths = image_paths(str(frames), None)
@@ -111,7 +119,7 @@ def infer(args):
             torch.cuda.empty_cache(); torch.cuda.reset_peak_memory_stats()
             start = time.monotonic()
             torch.manual_seed(42)
-            model = load_model(checkpoint, config=config, device='cuda:0', depth=False, width=width, height=height,
+            model = load_model(checkpoint, config=config, device='cuda:0', depth=args.depth, width=width, height=height,
                                compile=attempt['compile'])
             keyframes = set(uniform_keyframe_ids(len(paths), prefix=spec.scale_frames, interval=attempt['keyframe_interval']))
             if attempt['compile'] and len(paths) > spec.scale_frames:
@@ -124,8 +132,14 @@ def infer(args):
                     if prediction is None:
                         continue
                     count = len(prediction['poses_c2w'])
-                    groups.append(dict(raw_indices=np.arange(written, written + count),
-                                       poses_c2w=_array(prediction['poses_c2w']), intrinsics=_array(prediction['intrinsics'])))
+                    group = dict(raw_indices=np.arange(written, written + count),
+                                 poses_c2w=_array(prediction['poses_c2w']), intrinsics=_array(prediction['intrinsics']))
+                    if args.depth:  # full v2 (no DA3): keep depth, confidence and the RGB the model saw
+                        group.update(depth=_array(prediction['depth']).astype(np.float16),
+                                     depth_conf=_array(prediction['depth_conf']).astype(np.float16),
+                                     images=np.stack([np.clip(cover_resize(np.asarray(Image.open(p).convert('RGB'), np.float32), (width, height)), 0, 255).astype(np.uint8)
+                                                      for p in paths[written:written + count]]))
+                    groups.append(group)
                     written += count
             seconds = time.monotonic() - start
             break
@@ -144,7 +158,7 @@ def infer(args):
     np.savez(out / 'predictions.npz', **arrays)
     report = dict(stage='lingbot2_infer', model='lingbot-map-v2', repo=REPO, revision=REVISION, frames=args.frames,
                   frame_count=len(paths), source_size=list(source), input_size=[width, height], rotated_clockwise_90=rotated,
-                  keyframe_interval=attempt['keyframe_interval'], compile=attempt['compile'], depth=False, attempts=attempts,
+                  keyframe_interval=attempt['keyframe_interval'], compile=attempt['compile'], depth=args.depth, attempts=attempts,
                   inference_seconds=round(seconds, 1), frames_per_second=round(len(paths) / seconds, 2),
                   gpu_peak_reserved_gib=round(peak, 2), gpu_budget_gib=args.budget_gib, within_budget=peak <= args.budget_gib,
                   scale='arbitrary (not metric)', intrinsics='predicted, at the input size', saved=sorted(arrays))
@@ -160,6 +174,7 @@ def main(argv=None):
     parser.add_argument('--gpu', required=True, help='GPU UUID')
     parser.add_argument('--budget-gib', type=float, default=14)
     parser.add_argument('--rotate', action='store_true', help='turn portrait frames 90 degrees clockwise to landscape')
+    parser.add_argument('--depth', action='store_true', help='also keep v2 depth, confidence and processed RGB (full v2, no DA3)')
     infer(parser.parse_args(argv))
 
 

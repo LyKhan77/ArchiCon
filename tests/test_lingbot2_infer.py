@@ -60,6 +60,19 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(len(out['names']), 3)
         np.testing.assert_allclose(out['extrinsic_w2c'][2][:, 3], [-2, 0, 0])
 
+    def test_depth_confidence_and_images_follow_the_same_frame_order(self):
+        paths = [f'/f/{k}.jpg' for k in range(3)]
+        groups = []
+        for raw in ([2], [0, 1]):
+            g = self.group(raw, 0)
+            g.update(depth=np.stack([np.full((2, 3), float(k)) for k in raw]), depth_conf=np.ones((len(raw), 2, 3)),
+                     images=np.stack([np.full((2, 3, 3), k, np.uint8) for k in raw]))
+            groups.append(g)
+        out = load_script().to_predictions(groups, paths)
+        self.assertEqual([float(d[0, 0]) for d in out['depth']], [0., 1., 2.])
+        self.assertEqual([int(i[0, 0, 0]) for i in out['images']], [0, 1, 2])
+        self.assertEqual(out['depth_conf'].shape, (3, 2, 3))
+
     def test_a_missing_frame_raises(self):
         with self.assertRaises(ValueError):
             load_script().to_predictions([self.group([0, 2], 0)], ['/a.jpg', '/b.jpg', '/c.jpg'])
