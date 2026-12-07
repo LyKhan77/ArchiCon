@@ -25,10 +25,15 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 - **Rigid demoted groups (2026-12-07).** A COLMAP group that fails placement keeps its own shape.
   - It moves as one rigid body: a trimmed Sim3 from its camera centres to the placed or carried poses of its frames. It is no longer carried frame by frame.
   - The tour lists path breaks as merged frame ranges, at most 10, longest first.
-- **LingBot-Map v2 pilot** (`scripts/lingbot2_infer.py`, `.venv-lingbot2`, CC BY-NC; internal non-commercial use accepted).
-  - Memory stays flat at 11.53 GiB up to 654 frames.
+- **LingBot-Map v2 pilot, closed 2026-12-07** (`scripts/lingbot2_infer.py`, `.venv-lingbot2`, CC BY-NC; internal non-commercial use accepted).
+  - Memory stays flat at 11.53 GiB up to 654 frames, or 12.69 GiB with depth (`--depth`).
   - Camera positions are 2–7× less accurate than v1 on our portrait footage, and worse again with rotated input.
-  - v1 stays the pose model.
+  - v2 alone (its own poses and depth, no COLMAP or DA3) gives rough, noisy meshes. Its depth agrees within 5% on 69.5% of pixels between neighbouring frames, against 96.7% for DA3 with COLMAP poses.
+  - The survey-site recipe stays COLMAP + DA3, with LingBot v1 only to join components. v2 is not used.
+- **Host RAM guard.**
+  - Experiment scripts (`lingbot_pilot.py`, `lingbot2_infer.py`, `scaffold_*.py`) start the same host RAM watchdog as pipeline stages: they refuse to start below 8 GiB free and exit below 2 GiB.
+  - The LingBot TSDF runs on the GPU under the GPU lock.
+  - Added after a CPU TSDF over 654 frames most likely exhausted host RAM and the shared server had to be rebooted.
 - **Validation:**
   - 573 laptop tests;
   - server scaffold modules;
@@ -37,6 +42,7 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
   - Where the LingBot path itself jumps and nothing overlaps (lantai2 frames 376–381), the path break is flagged, not corrected.
   - lantai2 frames 295–310 still show a doubled wall.
   - Videos longer than about 670 frames do not fit v1 at interval 16 within 14 GiB.
+  - The 654-frame long video (`lantai3-videopanjang-v3`) is still not usable. About 75 s of its 250 s is low-detail footage, so COLMAP splits it into 10 components that no model joins reliably. It needs a new recording.
 
 ### GPU surface quality — 2026-12-01
 

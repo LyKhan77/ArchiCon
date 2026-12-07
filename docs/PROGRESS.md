@@ -1,5 +1,49 @@
 # Progres eksekusi — 26 Oktober 2026
 
+### LingBot-Map v2 alone, and closing the v2 path — 7 December 2026
+
+**User request.** Test LingBot-Map v2 without COLMAP and without DA3: v2 poses, v2 depth, nothing else.
+
+**Server incident.**
+- The first full-v2 run used a CPU TSDF over 654 frames with no host RAM guard.
+- During that run the shared server stopped responding (journald watchdog timeout at 11:47) and was rebooted (up again at 12:10).
+- The most likely cause is host RAM exhausted by that TSDF. Process logs were lost, so this is not proven.
+- Fixes:
+  - `ddcaba0`: every experiment script starts the host RAM watchdog used by pipeline stages. It refuses to start below 8 GiB free and exits with code 70 below 2 GiB.
+  - `ddcaba0`: the LingBot TSDF now runs on the GPU under the GPU lock.
+  - `625b8cb`: fixes the watchdog import order in v2 inference.
+- The guarded GPU TSDF at voxel divisor 100 then hit a CUDA OOM and stopped safely; divisor 50 fits. MemAvailable stayed around 35 GiB.
+
+**Full v2 results** (`infer-003` with depth, `fuse-001`; long video `fuse-003`):
+
+| Job | Inference | GPU peak | Mesh | Tour |
+|---|---|---|---|---|
+| workshop | 38.9 s | 12.69 GiB | 9.5 M tri | 107.6 MiB (over budget; test only) |
+| lantai3 | 47.6 s | 12.69 GiB | 35.5 M tri | 77.2 MiB |
+| lantai2 | 59.0 s | 12.69 GiB | 27.1 M tri | 66.3 MiB |
+| long video | 113 s | 12.69 GiB | 12.1 M tri | 55.7 MiB |
+
+- Top-down coverage is 0.51–0.58 and colours are normal.
+- The user's verdict: all rough and very noisy.
+
+**Why v2 is worse than its demo.**
+- v2 depth with v2's own poses on lantai3: 69.5 / 44.9 / 20.0% of pixels agree within 5% at frame gaps 1 / 3 / 10. DA3 with COLMAP poses on the same video: 96.7 / 92.5 / 82.0%.
+- The demo viewer (`demo.py`) shows filtered sparse points, not a mesh:
+  - `conf_threshold` 1.5, an absolute value;
+  - `downsample_factor` 10.
+- Our v2 confidence has a median of 1.21 (p10 1.00, p90 2.89), so the demo filter hides more than half the pixels. Our TSDF kept all but the lowest 2%.
+- The demo scenes are large, textured outdoor sites seen from far away. Indoors at 5–15 m, the same relative error shows as doubled walls.
+
+**Demo-style v2 points** (`99cece3`, `map-001`):
+- v2 depth is unprojected with v2 poses and intrinsics, filtered at confidence > 1.5, at stride 2, with at most 3 M points.
+- The filter kept 32 / 41 / 73 / 62% of points (workshop / lantai3 / lantai2 / long video).
+- No project code changes the geometry: same model and weights, same confidence filter as the demo.
+
+**Decision (user, 7 December 2026).**
+- The survey-site recipe is COLMAP + DA3 geometry, with LingBot v1 only to join COLMAP components (`lantai3-pt1-baseline2/phase3-011`).
+- The LingBot-Map v2 path is closed, both as a geometry source and as a joining trajectory. It remains available only as a pilot script.
+- The long video needs a new recording. No model links 10–20 s stretches of low-detail footage. The capture report now names those stretches.
+
 ### Long video (lantai3_part2, 654 frames) and low-detail footage — 7 December 2026
 
 **Chain on v1 (interval 16).** `phase2-005`, `bridge-002`, `phase3-001`:
