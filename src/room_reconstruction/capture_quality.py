@@ -11,12 +11,16 @@ FAST_MOTION = 0.05
 PRIMARY_SHARE = 0.25
 RERECORD_MIN_SECONDS = 1.0
 MAX_SEGMENTS = 40
+# Low detail: sharpness below half the median of the frames the camera stage registered in the same video
+# (lantai3_part2: unregistered stretches 0.39x, registered frames 1x). Shared with scaffold_fuse.
+LOW_DETAIL_FRACTION = 0.5
 REASONS = ("blur", "dark", "bright", "fast")
 
-LABELS = {"blur": "Blur", "dark": "Terlalu gelap", "bright": "Terlalu terang",
+LABELS = {"blur": "Blur / minim detail", "dark": "Terlalu gelap", "bright": "Terlalu terang",
           "fast": "Gerakan terlalu cepat", "unknown": "Penyebab tidak diketahui"}
 GUIDANCE = {
-    "blur": "Pelankan langkah dan tahan kamera stabil di bagian ini.",
+    "blur": "Pelankan langkah, tahan kamera stabil, dan arahkan ke area bertekstur (perabot, sudut ruangan); "
+            "jangan lama menyorot dinding polos, lantai, atau plafon.",
     "dark": "Tambah pencahayaan atau nyalakan lampu sebelum merekam.",
     "bright": "Hindari mengarahkan kamera langsung ke jendela atau lampu.",
     "fast": "Putar dan gerakkan kamera lebih pelan, terutama saat berbelok.",
@@ -63,8 +67,13 @@ def _severity(duration: float) -> str:
 def build_capture_report(frames: list[dict], range_seconds: tuple[float, float],
                          missing_frame_ids: set[str] | None) -> dict:
     rows = sorted(frames, key=lambda row: row["timestamp_seconds"])
-    reasons = [frame_reasons(row) for row in rows]
     confirmed = missing_frame_ids is not None
+    registered = [row["sharpness"] for row in rows if confirmed and row["frame_id"] not in missing_frame_ids and "sharpness" in row]
+    if registered:  # after the camera stage, judge detail against the frames it could register in this video
+        limit = LOW_DETAIL_FRACTION * sorted(registered)[len(registered) // 2]
+        rows = [dict(row, low_sharpness_relative=bool(row.get("low_sharpness_relative")) or row.get("sharpness", limit) < limit)
+                for row in rows]
+    reasons = [frame_reasons(row) for row in rows]
     if confirmed:
         bad = [row["frame_id"] in missing_frame_ids for row in rows]
         runs = _runs(bad, 0)

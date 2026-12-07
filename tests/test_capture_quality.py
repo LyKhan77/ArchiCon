@@ -63,6 +63,18 @@ class CaptureQualityTests(unittest.TestCase):
         self.assertEqual(report["rerecord_count"], 1)
         self.assertEqual(report["frames_usable"], len(frames) - 9)
 
+    def test_confirmed_gap_of_low_detail_frames_is_blamed_on_blur_not_unknown(self):
+        # lantai3_part2: frames the camera stage could not register are ~0.4x as sharp as the registered ones, yet too
+        # sharp for the S02 flag (0.35 x the median of all selected frames).
+        frames = [dict(row, sharpness=400.0) for row in series(0.0, 10.5)]
+        missing = [row for row in frames if 4.0 <= row["timestamp_seconds"] <= 8.0]
+        for row in missing:
+            row["sharpness"] = 150.0
+        segment = build_capture_report(frames, (0.0, 10.5), {row["frame_id"] for row in missing})["segments"][0]
+        self.assertEqual(segment["primary_reason"], "blur")
+        self.assertIs(segment["rerecord"], True)
+        self.assertIn("tekstur", segment["guidance"])
+
     def test_scope_range_bounds_first_and_last_segment(self):
         frames = series(30.0, 60.0)
         ids = {frames[0]["frame_id"], frames[-1]["frame_id"]}
