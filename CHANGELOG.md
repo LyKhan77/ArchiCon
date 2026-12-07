@@ -22,6 +22,9 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 - **Low detail (2026-12-07).** One shared rule marks a frame as low detail when its sharpness is below 0.5 × the median of the frames COLMAP registered in the same video.
   - The capture report blames confirmed gaps of such frames on "Blur / minim detail" and gives texture guidance. Before, they showed as "unknown" with "fixable during processing".
   - Fusion keeps only the pose of a bridge that is unregistered, low detail and not ICP-verified. The tour names those time ranges ("hanya jalur, tanpa geometri").
+- **Rigid demoted groups (2026-12-07).** A COLMAP group that fails placement keeps its own shape.
+  - It moves as one rigid body: a trimmed Sim3 from its camera centres to the placed or carried poses of its frames. It is no longer carried frame by frame.
+  - The tour lists path breaks as merged frame ranges, at most 10, longest first.
 - **LingBot-Map v2 pilot** (`scripts/lingbot2_infer.py`, `.venv-lingbot2`, CC BY-NC; internal non-commercial use accepted).
   - Memory stays flat at 11.53 GiB up to 654 frames.
   - Camera positions are 2–7× less accurate than v1 on our portrait footage, and worse again with rotated input.

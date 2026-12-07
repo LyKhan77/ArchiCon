@@ -35,6 +35,20 @@
 - Floaters and breaks are essentially unchanged.
 - One v2 fusion attempt failed with an Open3D runtime error that did not reproduce on rerun.
 
+**Rigid demoted groups.** User choice. Commits `a17acdf` and `3ffb899`.
+- Long video `phase3-006` (`bridge-004`):
+  - 7 groups (301 frames) move rigidly;
+  - path breaks 129 → 82;
+  - covered within 2 voxels 42% → 46%;
+  - but floaters rose: median 2.7% → 5.1%, p90 15.4% → 21.3%;
+  - unverified pixels 55%.
+  - Several groups still sit offset as a whole.
+- lantai3 `phase3-013` (`component_004`, 3 frames) and lantai2 `phase3-012` (`component_003`, 13 frames): metrics unchanged.
+- Tours:
+  - long video: `phase3-006/tour-002.html`, 82.3 MiB;
+  - lantai2: `phase3-012/tour-002.html`, 75.4 MiB;
+  - lantai3: `phase3-013/tour-002.html`, 81.6 MiB.
+
 ### 3D Survey Site: one world per video — 4 December 2026
 
 **Goal (user).** A walk-through video becomes one 3D world: one traversal from the first frame to the last, no separate areas, delivered as one tour HTML (3D, denah, rough measurement). Approach A: LingBot gives every frame a pose, COLMAP groups snap where they pass the gates, doubtful parts are carried as bridges, and DA3 provides all depth.
