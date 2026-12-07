@@ -55,6 +55,16 @@ def to_predictions(groups, image_paths):
     return arrays
 
 
+def group_indices(written, count, total):
+    """Input frame indices of the next stream output: the stream returns poses in input order, so a group continues
+    where the previous one ended. More poses than frames means a frame came back twice and every later name would
+    shift; refuse instead."""
+    import numpy as np
+    if written + count > total:
+        raise ValueError(f'v2 stream returned {written + count} poses for {total} frames')
+    return np.arange(written, written + count)
+
+
 def next_attempt(attempt):
     """Settings after a CUDA OOM: compile off first (CUDA graphs hold memory), then keyframe interval 2, then give up.
     Spec: interval 2 only where interval 1 does not fit."""
@@ -134,7 +144,7 @@ def infer(args):
                     if prediction is None:
                         continue
                     count = len(prediction['poses_c2w'])
-                    group = dict(raw_indices=np.arange(written, written + count),
+                    group = dict(raw_indices=group_indices(written, count, len(paths)),
                                  poses_c2w=_array(prediction['poses_c2w']), intrinsics=_array(prediction['intrinsics']))
                     if args.depth:  # full v2 (no DA3): keep depth, confidence and the RGB the model saw
                         group.update(depth=_array(prediction['depth']).astype(np.float16),

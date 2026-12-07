@@ -78,6 +78,16 @@ class AdapterTests(unittest.TestCase):
             load_script().to_predictions([self.group([0, 2], 0)], ['/a.jpg', '/b.jpg', '/c.jpg'])
 
 
+class StreamIndexTests(unittest.TestCase):
+    def test_stream_groups_take_the_next_frame_indices(self):
+        np.testing.assert_array_equal(load_script().group_indices(8, 2, 10), [8, 9])
+
+    def test_a_stream_that_returns_more_poses_than_frames_raises(self):
+        # A re-emitted frame would shift every later pose onto the previous frame's name.
+        with self.assertRaises(ValueError):
+            load_script().group_indices(9, 2, 10)
+
+
 class AttemptTests(unittest.TestCase):
     def test_oom_ladder_is_compile_off_then_interval_two_then_stop(self):
         step = load_script().next_attempt
