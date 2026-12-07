@@ -38,10 +38,39 @@ def tour_config(job, job_id, scaffold, bundle, divisor, breaks=(), low_detail=()
                              'Satu pemilik per area: kunjungan ulang tidak ditumpuk kecuali terbukti sama.',
                              'Area yang hanya terlihat dari lintasan LingBot belum terverifikasi; posisinya bisa sedikit bergeser.',
                              'Ukuran adalah estimasi; kalibrasi dengan satu panjang referensi.']
-                + [f'Jalur tidak pasti antara frame {b["numbers"][0]} dan {b["numbers"][1]} '
-                   f'({b["times"][0]:.1f}–{b["times"][1]:.1f} s).' for b in breaks]
-                + [f'Bagian {r["times"][0]:.1f}–{r["times"][1]:.1f} s tidak terekam cukup jelas: hanya jalur, tanpa geometri.'
-                   for r in low_detail])
+                + break_lines(breaks) + low_detail_lines(low_detail))
+
+
+SHOWN = 10  # ranges listed in the tour; the fusion report keeps all of them
+
+
+def break_lines(breaks):
+    """One limitation line for the path breaks: adjacent breaks merge into frame ranges, the ranges with the most breaks
+    come first, and at most SHOWN are listed (lantai3_part2 had 82 breaks)."""
+    ranges = []
+    for b in sorted(breaks, key=lambda b: b['numbers'][0]):
+        if ranges and b['numbers'][0] <= ranges[-1]['numbers'][1] + 1:
+            ranges[-1].update(numbers=[ranges[-1]['numbers'][0], b['numbers'][1]], times=[ranges[-1]['times'][0], b['times'][1]],
+                              count=ranges[-1]['count'] + 1)
+        else:
+            ranges.append(dict(numbers=list(b['numbers']), times=list(b['times']), count=1))
+    if not ranges:
+        return []
+    if len(ranges) == 1 and ranges[0]['count'] == 1:
+        r = ranges[0]
+        return [f'Jalur tidak pasti antara frame {r["numbers"][0]} dan {r["numbers"][1]} ({r["times"][0]:.1f}–{r["times"][1]:.1f} s).']
+    ranges.sort(key=lambda r: (-r['count'], r['numbers'][0]))
+    listed = ', '.join(f'{r["numbers"][0]}–{r["numbers"][1]} ({r["times"][0]:.1f}–{r["times"][1]:.1f} s)' for r in ranges[:SHOWN])
+    rest = len(ranges) - SHOWN
+    return [f'Jalur tidak pasti di frame {listed}' + (f'; dan {rest} lainnya.' if rest > 0 else '.')]
+
+
+def low_detail_lines(low_detail):
+    """Low-detail stretches, longest first, at most SHOWN lines plus a count of the rest."""
+    ordered = sorted(low_detail, key=lambda r: (-(r['times'][1] - r['times'][0]), r['times'][0]))
+    lines = [f'Bagian {r["times"][0]:.1f}–{r["times"][1]:.1f} s tidak terekam cukup jelas: hanya jalur, tanpa geometri.'
+             for r in ordered[:SHOWN]]
+    return lines + ([f'Dan {len(ordered) - SHOWN} bagian pendek lain tanpa geometri.'] if len(ordered) > SHOWN else [])
 
 
 def main(argv=None):

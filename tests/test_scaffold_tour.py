@@ -46,6 +46,18 @@ class TourConfigTests(unittest.TestCase):
         plain = load_script().tour_config(dict(input_video='v.MOV'), 'job', scaffold, bundle, 700.)
         self.assertFalse(any('Jalur tidak pasti' in line for line in plain['limitations']))
 
+    def test_adjacent_breaks_merge_into_one_range_and_long_lists_are_capped(self):
+        bundle = dict(components=[dict(id='main')], coverage={})
+        scaffold = dict(id='scaffold', source_component_ids=['main'])
+        breaks = [dict(frames=['a', 'b'], numbers=[n, n + 1], times=[n / 10, (n + 1) / 10], step=1., bound=.5)
+                  for n in (376, 378, 379, 380)] + [dict(frames=['c', 'd'], numbers=[n, n + 1], times=[n / 10, (n + 1) / 10],
+                                                        step=1., bound=.5) for n in range(10, 60, 4)]
+        lines = [l for l in load_script().tour_config(dict(input_video='v.MOV'), 'job', scaffold, bundle, 700., breaks)['limitations']
+                 if 'Jalur tidak pasti' in l]
+        self.assertEqual(len(lines), 1)
+        self.assertIn('frame 376–381', lines[0])
+        self.assertIn('dan 4 lainnya', lines[0])
+
     def test_low_detail_stretches_are_named_as_path_only(self):
         bundle = dict(components=[dict(id='main')], coverage={})
         scaffold = dict(id='scaffold', source_component_ids=['main'])
