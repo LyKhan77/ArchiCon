@@ -35,7 +35,7 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
   - The LingBot TSDF runs on the GPU under the GPU lock.
   - Added after a CPU TSDF over 654 frames most likely exhausted host RAM and the shared server had to be rebooted.
 - **Validation:**
-  - 573 laptop tests;
+  - 588 laptop tests;
   - server scaffold modules;
   - reruns on workshop, lantai3 and lantai2, all one world (numbers in `docs/PROGRESS.md`).
 - **Limitations:**
