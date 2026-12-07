@@ -69,6 +69,21 @@ def blend_bridge_pose(lingbot_c2w, t, previous, following, scale):
     return pose
 
 
+def rigid_group_poses(colmap_w2c, target_c2w):
+    """Root-world c2w for every frame of a demoted COLMAP group, moved as one rigid body: a trimmed Sim3 from the
+    group's own camera centres to the target centres of its frames (placed pose where placed, else the carried pose)
+    keeps the group's COLMAP shape, and LingBot jumps fall out as outliers (lantai3_part2: per-frame carrying scattered
+    each group's depth). Needs 3 frames with a target; returns {} otherwise."""
+    from room_reconstruction.scaffold import transform_frame, trimmed_similarity
+    from scaffold_place_refine import centre
+    shared = [f for f in colmap_w2c if f in target_c2w]
+    if len(shared) < 3:
+        return {}
+    S, _, _ = trimmed_similarity(np.array([centre(colmap_w2c[f]) for f in shared]),
+                                 np.array([np.asarray(target_c2w[f], float)[:3, 3] for f in shared]))
+    return {f: np.linalg.inv(transform_frame(E, S)[0]) for f, E in colmap_w2c.items()}
+
+
 def bridge_windows(bridge_times, placed_times, size=WINDOW):
     """Group bridges closer than 3 x the median frame interval, split groups above size // 2, pad with the nearest
     placed frames in time. Returns (bridge indices, placed indices), each sorted by time."""
@@ -158,10 +173,33 @@ def plan_bridges(job, phase2, predictions, manifest):
         anchors = [placed_ids[k - 1] if k > 0 else None, placed_ids[k] if k < len(placed_ids) else None]
         sides = [None if a is None else (times[a], lingbot[a], placed[a]['c2w']) for a in anchors]
         carried[f] = dict(anchors=anchors, c2w=blend_bridge_pose(lingbot[f], times[f], *sides, scale))
+    # Demoted groups keep their COLMAP shape: their frames move as one rigid body (largest group first claims a frame).
+    cameras = group_cameras(job, sorted(report['placement'].get('rejected', {})))
+    for cid in sorted(cameras, key=lambda c: (-len(cameras[c]), c)):
+        target = {f: placed[f]['c2w'] if f in placed else carried[f]['c2w'] for f in cameras[cid] if f in placed or f in carried}
+        for f, pose in rigid_group_poses(cameras[cid], target).items():
+            if f in carried and 'group' not in carried[f]:
+                carried[f].update(c2w=pose, group=cid)
     windows = bridge_windows([times[f] for f in bridges], [times[f] for f in placed_ids])
     return dict(root=root, bridges=bridges, placed=placed, placed_ids=placed_ids, carried=carried, times=times,
                 rows={r['frame_id']: r for r in rows}, scale=scale, similarity=S, lingbot=lingbot,
                 windows=[([bridges[i] for i in b], [placed_ids[i] for i in p]) for b, p in windows])
+
+
+def group_cameras(job, cids):
+    """{cid: {frame_id: w2c (3x4) in the component's own COLMAP world}} from each component's passed S05 depth run."""
+    from room_reconstruction.pipeline_layout import job_dir, resolve_run_dir
+    stages = json.loads((job_dir(ROOT, job) / 'stages.json').read_text())
+    cameras = {}
+    for cid in cids:
+        passed = [row for row in stages.get('S05_depth_' + cid, []) if row['status'] == 'passed']
+        if passed:
+            run = resolve_run_dir(ROOT, passed[-1]['run_id'])
+            cameras[cid] = {}
+            for a in json.loads((run / 'report.json').read_text())['artifacts']:
+                with np.load(run / a['file']) as z:
+                    cameras[cid][a['frame_id']] = np.asarray(z['w2c'], float)[:3]
+    return cameras
 
 
 def camera_component(job, cid):
@@ -270,7 +308,7 @@ def main(argv=None):
                                     processed_rgb=np.asarray(prediction.processed_images[li], np.uint8),
                                     carried_c2w=poses[f])
             depth = np.asarray(prediction.depth[li], float)
-            artifacts.append(dict(frame_id=f, file=path.name, sha256=sha256(path), anchors=plan['carried'][f]['anchors'],
+            artifacts.append(dict(frame_id=f, file=path.name, sha256=sha256(path), anchors=plan['carried'][f]['anchors'], group=plan['carried'][f].get('group'),
                                   timestamp_seconds=plan['times'][f], median_depth=float(np.median(depth[depth > 0]))))
         windows.append(dict(bridges=bridges, context=placed, memory=check_budget(torch)))
         del prediction; torch.cuda.empty_cache()

@@ -391,7 +391,9 @@ def main(argv=None):
                                     [loaded[k]['w2c'] for k in keys], voxel, device)
             # The gate's reference stays the placed frames' own agreement; only the model gains accepted bridges.
             reference = [identity_edge(cloud([k]), cloud([j for j in near if j != k]), max_distance, device) for k in near[:2]]
-            bridge['w2c'] = np.linalg.inv(carry_from_trusted(plan['times'][fid], plan['lingbot'][fid], trusted, plan['lingbot'], plan['scale']))
+            group = artifacts[fid].get('group')  # a demoted COLMAP group keeps its rigid pose (scaffold_bridge_depth)
+            if not group:
+                bridge['w2c'] = np.linalg.inv(carry_from_trusted(plan['times'][fid], plan['lingbot'][fid], trusted, plan['lingbot'], plan['scale']))
             rows, chained = bridge_model(times, frames.ids, frames.components, root, plan['times'][fid], neighbours, chain)
             members = [loaded[k] for k in rows] + [bridges[f][1] for f in chained]
             model = frames_cloud([m['depth'] for m in members], [m['K'] for m in members], [m['w2c'] for m in members],
@@ -403,13 +405,13 @@ def main(argv=None):
             bridge_rows.append(dict(frame_id=fid, accepted=accepted, verdict=verdict, fitness=round(result['fitness'], 3),
                                     rmse=round(result['inlier_rmse'], 4), chained=chained,
                                     reference_fitness=[round(r['fitness'], 3) for r in reference]))
-            if accepted:
+            if accepted and not group:
                 bridge['w2c'] = bridge['w2c'] @ np.linalg.inv(result['transform'])
                 chain[fid] = plan['times'][fid]
                 trusted[fid] = (plan['times'][fid], np.linalg.inv(bridge['w2c']))
             bridges[fid] = (verdict, bridge)  # unverified keeps its carried pose and stays out of the chain
         for fid, (verdict, bridge) in bridges.items():  # final trusted set: accepted bridges on both sides count
-            if verdict != 'accepted':
+            if verdict != 'accepted' and not artifacts[fid].get('group'):
                 bridge['w2c'] = np.linalg.inv(carry_from_trusted(plan['times'][fid], plan['lingbot'][fid], trusted,
                                                                  plan['lingbot'], plan['scale']))
         bridge_rows.sort(key=lambda row: plan['times'][row['frame_id']])
@@ -564,6 +566,7 @@ def main(argv=None):
                   bridges=bridge_rows, model_neighbours=neighbours, bridges_accepted=sum(r['accepted'] for r in bridge_rows),
                   bridges_unverified=sum(r['verdict'] == 'unverified' for r in bridge_rows),
                   frames_by_source=frames_by_source(records, bridge_rows), path=path, low_detail=low_detail_report,
+                  rigid_group_frames={g: sum(a.get('group') == g for a in artifacts.values()) for g in sorted({a['group'] for a in artifacts.values() if a.get('group')})},
                   unverified=dict(frames=[r['frame_id'] for r in bridge_rows if r['verdict'] == 'unverified'],
                                   integrated_pixel_share=round(unverified_pixels / max(1, integrated_pixels), 4)),
                   meshes=mesh_report,

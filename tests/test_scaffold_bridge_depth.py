@@ -88,5 +88,24 @@ class BlendTests(unittest.TestCase):
         np.testing.assert_allclose(load_script().blend_bridge_pose(np.eye(4), 0., a, b, 1.), a[2], atol=1e-12)
 
 
+class RigidGroupTests(unittest.TestCase):
+    def test_demoted_group_moves_as_one_body_and_ignores_a_lingbot_jump(self):
+        # COLMAP: 6 frames on an L-shaped path in the group's own world. Targets: the same path scaled x2 and shifted
+        # by +10 along x in the root world, except frame f3 whose LingBot pose jumped 9 units along z.
+        centres = np.array([[0, 0, 0], [1, 0, 0], [2, 0, 0], [2, 1, 0], [2, 2, 0], [2, 3, 0]], float)
+        colmap = {f'f{k}': np.c_[np.eye(3), -c] for k, c in enumerate(centres)}  # w2c with identity rotation
+        target = {}
+        for k, c in enumerate(centres):
+            target[f'f{k}'] = np.eye(4); target[f'f{k}'][:3, 3] = 2 * c + [10, 0, 0]
+        target['f3'][2, 3] += 9.
+        poses = load_script().rigid_group_poses(colmap, target)
+        np.testing.assert_allclose(np.array([poses[f'f{k}'][:3, 3] for k in range(6)]), 2 * centres + [10, 0, 0], atol=1e-6)
+        np.testing.assert_allclose(poses['f2'][:3, :3], np.eye(3), atol=1e-6)
+
+    def test_too_few_frames_leave_the_group_to_per_frame_carrying(self):
+        colmap = {'a': np.c_[np.eye(3), [0., 0., 0.]], 'b': np.c_[np.eye(3), [-1., 0., 0.]]}
+        self.assertEqual(load_script().rigid_group_poses(colmap, {f: np.eye(4) for f in colmap}), {})
+
+
 if __name__ == '__main__':
     unittest.main()
