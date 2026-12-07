@@ -73,14 +73,18 @@ def rigid_group_poses(colmap_w2c, target_c2w):
     """Root-world c2w for every frame of a demoted COLMAP group, moved as one rigid body: a trimmed Sim3 from the
     group's own camera centres to the target centres of its frames (placed pose where placed, else the carried pose)
     keeps the group's COLMAP shape, and LingBot jumps fall out as outliers (lantai3_part2: per-frame carrying scattered
-    each group's depth). Needs 3 frames with a target; returns {} otherwise."""
+    each group's depth). Needs 3 frames with a target and a well-conditioned fit (a straight walk is collinear, the
+    reason Phase 2 rejected such a group); returns {} otherwise."""
     from room_reconstruction.scaffold import transform_frame, trimmed_similarity
     from scaffold_place_refine import centre
     shared = [f for f in colmap_w2c if f in target_c2w]
     if len(shared) < 3:
         return {}
-    S, _, _ = trimmed_similarity(np.array([centre(colmap_w2c[f]) for f in shared]),
-                                 np.array([np.asarray(target_c2w[f], float)[:3, 3] for f in shared]))
+    try:
+        S, _, _ = trimmed_similarity(np.array([centre(colmap_w2c[f]) for f in shared]),
+                                     np.array([np.asarray(target_c2w[f], float)[:3, 3] for f in shared]))
+    except ValueError:
+        return {}
     return {f: np.linalg.inv(transform_frame(E, S)[0]) for f, E in colmap_w2c.items()}
 
 

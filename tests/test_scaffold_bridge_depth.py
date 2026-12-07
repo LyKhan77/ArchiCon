@@ -106,6 +106,14 @@ class RigidGroupTests(unittest.TestCase):
         colmap = {'a': np.c_[np.eye(3), [0., 0., 0.]], 'b': np.c_[np.eye(3), [-1., 0., 0.]]}
         self.assertEqual(load_script().rigid_group_poses(colmap, {f: np.eye(4) for f in colmap}), {})
 
+    def test_a_straight_walk_group_falls_back_to_per_frame_carrying(self):
+        # Phase 2 rejects such a group because its centres are collinear; the same fit must not stop the bridge stage.
+        colmap = {f'f{k}': np.c_[np.eye(3), [-k, 0., 0.]] for k in range(6)}
+        target = {f: np.eye(4) for f in colmap}
+        for k, f in enumerate(colmap):
+            target[f][:3, 3] = [2. * k, 0, 0]
+        self.assertEqual(load_script().rigid_group_poses(colmap, target), {})
+
 
 if __name__ == '__main__':
     unittest.main()
