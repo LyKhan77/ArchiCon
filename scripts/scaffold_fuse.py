@@ -95,7 +95,7 @@ def bridge_accepted(result, reference):
     return bool(select_loop_edges([result], reference))
 
 
-def bridge_verdict(result, reference):
+def bridge_verdict(result, reference, low_detail=False):
     """'accepted' when the bridge registers as well as the placed frames do (bridge_accepted); 'unverified' when it
     overlaps the model too little to test (ICP fitness below the gate's own fitness bound, FITNESS_FRACTION x the median
     reference fitness), as for an area only a demoted group saw; otherwise 'rejected': it overlaps and disagrees."""
@@ -103,7 +103,9 @@ def bridge_verdict(result, reference):
     if bridge_accepted(result, reference):
         return 'accepted'
     if result['fitness'] < FITNESS_FRACTION * float(np.median([r['fitness'] for r in reference])):
-        return 'unverified'
+        # A frame the camera stage could not register and that holds little detail (capture report rule) keeps only its
+        # pose: its depth and carried pose are both guesses, and fusing them made lantai3_part2 chaotic.
+        return 'low_detail' if low_detail else 'unverified'
     return 'rejected'
 
 
@@ -116,12 +118,34 @@ def fused_bridges(bridges):
 def frames_by_source(records, bridge_rows):
     """Cameras by where their geometry comes from: placed, bridge accepted, bridge unverified, or pose only."""
     verdicts = {row['frame_id']: row['verdict'] for row in bridge_rows}
-    counts = dict(placed=0, bridge_accepted=0, bridge_unverified=0, pose_only=0)
+    counts = dict(placed=0, bridge_accepted=0, bridge_unverified=0, pose_only=0, low_detail=0)
     for record in records:
         verdict = verdicts.get(record['frame_id'])
-        key = 'placed' if record['source'] == 'placed' else ('bridge_' + verdict if verdict in ('accepted', 'unverified') else 'pose_only')
+        key = 'placed' if record['source'] == 'placed' else ('bridge_' + verdict if verdict in ('accepted', 'unverified')
+                                                             else 'low_detail' if verdict == 'low_detail' else 'pose_only')
         counts[key] += 1
     return counts
+
+
+def low_detail_ranges(times, flags):
+    """Runs of consecutive cameras (tour order) whose frames keep only their pose for low detail: times and frame count."""
+    ranges, start = [], None
+    for k, flag in enumerate(list(flags) + [False]):
+        if flag and start is None:
+            start = k
+        elif not flag and start is not None:
+            ranges.append(dict(times=[round(float(times[start]), 2), round(float(times[k - 1]), 2)], frames=k - start))
+            start = None
+    return ranges
+
+
+def registered_frames(stages):
+    """Frame ids any COLMAP component registered (every passed S05 depth run), placed or not."""
+    ids = set()
+    for name in stages:
+        if name.startswith('S05_depth_') and any(row['status'] == 'passed' for row in stages[name]):
+            ids |= {a['frame_id'] for a in json.loads((passed_run(stages, name) / 'report.json').read_text())['artifacts']}
+    return ids
 
 
 def path_breaks(times, centres, speed):
@@ -351,6 +375,11 @@ def main(argv=None):
         artifacts = {a['frame_id']: a for a in (json.loads((bridge_dir / 'report.json').read_text())['artifacts'] if bridge_dir else [])}
         chain = {}  # accepted bridge id -> time: later bridges register against them too (chained model)
         trusted = {f: (plan['times'][f], row['c2w']) for f, row in plan['placed'].items() if f in plan['lingbot']}
+        from room_reconstruction.capture_quality import LOW_DETAIL_FRACTION
+        registered = registered_frames(stages)
+        detail = float(np.median([plan['rows'][f]['sharpness'] for f in registered if f in plan['rows']]))
+        low_detail = {f for f in artifacts if f not in registered
+                      and plan['rows'][f].get('sharpness', detail) < LOW_DETAIL_FRACTION * detail}
         for fid in bridge_order({f: plan['times'][f] for f in artifacts}, times):
             with np.load(bridge_dir / artifacts[fid]['file']) as z:
                 bridge = dict(depth=z['depth'], conf=z['conf'], processed_rgb=z['processed_rgb'], K=z['K'], w2c=full(z['w2c']))
@@ -369,7 +398,7 @@ def main(argv=None):
                                  voxel, device)
             result = register_segments(frames_cloud(bridge['depth'][None], bridge['K'][None], bridge['w2c'][None], voxel, device),
                                        model, max_distance, device)
-            verdict = bridge_verdict(result, reference)
+            verdict = bridge_verdict(result, reference, low_detail=fid in low_detail)
             accepted = verdict == 'accepted'
             bridge_rows.append(dict(frame_id=fid, accepted=accepted, verdict=verdict, fitness=round(result['fitness'], 3),
                                     rmse=round(result['inlier_rmse'], 4), chained=chained,
@@ -497,6 +526,10 @@ def main(argv=None):
     records = all_cameras(lingbot, placed, root, root_table['K'], root_table['image_size'], plan['times'], set(bridges))
     # One traversal: steps beyond the job's own camera motion are reported and named in the tour, not hidden (user
     # decision 2026-12-04: flag and deliver; where the LingBot path itself jumps there is nothing to correct it with).
+    pose_only_low_detail = {row['frame_id'] for row in bridge_rows if row['verdict'] == 'low_detail'}
+    low_detail_report = dict(sharpness_limit=round(LOW_DETAIL_FRACTION * detail, 1), frames=len(pose_only_low_detail),
+                             ranges=low_detail_ranges([plan['times'][r['frame_id']] for r in records],
+                                                      [r['frame_id'] in pose_only_low_detail for r in records]))
     path = path_report([r['frame_id'] for r in records], [plan['times'][r['frame_id']] for r in records],
                        [np.asarray(r['c2w'])[:3, 3] for r in records], speed)
     (out / 'undistorted').mkdir()
@@ -530,7 +563,7 @@ def main(argv=None):
                                                                           for k, v in sorted(masked.items())}),
                   bridges=bridge_rows, model_neighbours=neighbours, bridges_accepted=sum(r['accepted'] for r in bridge_rows),
                   bridges_unverified=sum(r['verdict'] == 'unverified' for r in bridge_rows),
-                  frames_by_source=frames_by_source(records, bridge_rows), path=path,
+                  frames_by_source=frames_by_source(records, bridge_rows), path=path, low_detail=low_detail_report,
                   unverified=dict(frames=[r['frame_id'] for r in bridge_rows if r['verdict'] == 'unverified'],
                                   integrated_pixel_share=round(unverified_pixels / max(1, integrated_pixels), 4)),
                   meshes=mesh_report,

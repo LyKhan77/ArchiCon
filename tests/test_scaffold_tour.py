@@ -46,6 +46,13 @@ class TourConfigTests(unittest.TestCase):
         plain = load_script().tour_config(dict(input_video='v.MOV'), 'job', scaffold, bundle, 700.)
         self.assertFalse(any('Jalur tidak pasti' in line for line in plain['limitations']))
 
+    def test_low_detail_stretches_are_named_as_path_only(self):
+        bundle = dict(components=[dict(id='main')], coverage={})
+        scaffold = dict(id='scaffold', source_component_ids=['main'])
+        config = load_script().tour_config(dict(input_video='v.MOV'), 'job', scaffold, bundle, 700., (),
+                                           [dict(times=[52.3, 64.1], frames=46)])
+        self.assertIn('Bagian 52.3–64.1 s tidak terekam cukup jelas: hanya jalur, tanpa geometri.', config['limitations'])
+
 
 if __name__ == '__main__':
     unittest.main()

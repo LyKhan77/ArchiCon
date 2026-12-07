@@ -106,8 +106,17 @@ class BridgeVerdictTests(unittest.TestCase):
     def test_overlap_that_disagrees_is_rejected(self):
         self.assertEqual(load_script().bridge_verdict(dict(fitness=.7, inlier_rmse=.05), self.reference), 'rejected')
 
+    def test_unverified_low_detail_bridge_keeps_only_its_pose(self):
+        script = load_script()
+        self.assertEqual(script.bridge_verdict(dict(fitness=.1, inlier_rmse=.01), self.reference, low_detail=True), 'low_detail')
+        self.assertEqual(script.bridge_verdict(dict(fitness=.7, inlier_rmse=.01), self.reference, low_detail=True), 'accepted')
+
+    def test_low_detail_cameras_form_ranges_for_the_tour(self):
+        ranges = load_script().low_detail_ranges([0., 1., 2., 3., 4., 5.], [False, True, True, False, True, False])
+        self.assertEqual(ranges, [dict(times=[1., 2.], frames=2), dict(times=[4., 4.], frames=1)])
+
     def test_accepted_and_unverified_bridges_are_fused_rejected_are_not(self):
-        bridges = dict(a=('accepted', {}), b=('unverified', {}), c=('rejected', {}))
+        bridges = dict(a=('accepted', {}), b=('unverified', {}), c=('rejected', {}), d=('low_detail', {}))
         self.assertEqual(load_script().fused_bridges(bridges), ['a', 'b'])
 
     def test_frames_by_source_counts_every_camera_once(self):
@@ -115,7 +124,7 @@ class BridgeVerdictTests(unittest.TestCase):
                    dict(frame_id='f3', source='bridge'), dict(frame_id='f4', source='lingbot')]
         rows = [dict(frame_id='f1', verdict='accepted'), dict(frame_id='f2', verdict='unverified'), dict(frame_id='f3', verdict='rejected')]
         self.assertEqual(load_script().frames_by_source(records, rows),
-                         dict(placed=1, bridge_accepted=1, bridge_unverified=1, pose_only=2))
+                         dict(placed=1, bridge_accepted=1, bridge_unverified=1, pose_only=2, low_detail=0))
 
 
 class PathTests(unittest.TestCase):
