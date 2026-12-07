@@ -353,6 +353,8 @@ def fuse(args):
 
 def make_map(args):
     import numpy as np
+    from room_reconstruction.resources import start_host_memory_watchdog
+    start_host_memory_watchdog()
     data, c2w = load_predictions(workspace(args.predictions))
     out = workspace(args.output, exists=False)
     step = args.pixel_stride
@@ -383,7 +385,7 @@ def make_map(args):
         (out / 'lingbot-points.glb').write_bytes(points_glb(sampled, rgb))
         viewer_points = len(sampled)
         tour_files(out, 'lingbot-points.glb', bounds3, basis, c2w, data, workspace(args.manifest), floor, plan,
-                   'LingBot-Map V1 · titik', 'LingBot-Map V1-long pilot (titik, bukan mesh)',
+                   f'{args.label} · titik', f'{args.label} pilot (titik, bukan mesh)',
                    ['Pilot eksperimen: titik dari depth LingBot-Map, bukan mesh TSDF.',
                     'Skala relatif LingBot; arah atas dari rata-rata sumbu kamera.'], dict(viewer_points=viewer_points))
     report = dict(stage='lingbot_pilot_map', predictions=args.predictions, pixel_stride=step, conf_threshold=args.conf_threshold,
@@ -406,6 +408,7 @@ def main():
     draw = sub.add_parser('map'); draw.add_argument('--predictions', required=True); draw.add_argument('--output', required=True)
     draw.add_argument('--pixel-stride', type=int, default=2); draw.add_argument('--conf-threshold', type=float, default=1.5)
     draw.add_argument('--manifest', help='S02 frame_manifest.json; also writes tour-data.json and a points GLB')
+    draw.add_argument('--label', default='LingBot-Map V1', help='model name shown in the tour title')
     merge = sub.add_parser('fuse'); merge.add_argument('--predictions', required=True); merge.add_argument('--output', required=True)
     merge.add_argument('--manifest', required=True, help='S02 frame_manifest.json for frame IDs and timestamps')
     merge.add_argument('--label', default='LingBot-Map V1', help='model name shown in the tour title')
