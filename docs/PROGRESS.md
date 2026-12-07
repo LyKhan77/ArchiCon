@@ -1,5 +1,40 @@
 # Progres eksekusi — 26 Oktober 2026
 
+### Long video (lantai3_part2, 654 frames) and low-detail footage — 7 December 2026
+
+**Chain on v1 (interval 16).** `phase2-005`, `bridge-002`, `phase3-001`:
+- 1 world.
+- Only `main`, `component_004` and `component_009` stay placed. The other 7 groups become bridges.
+- 133 path breaks. At 118 of them LingBot v1's own step exceeds the bound, up to about 9 units between adjacent frames.
+- 55% of the fused pixels come from unverified bridges.
+
+**v2 for comparison.** `phase2-006`, `phase3-002`:
+- 16 breaks, and v2's own path is locally smooth.
+- 37% unverified, but floaters p90 reach 41%.
+- The user reviewed both tours: chaotic.
+
+**Fix along the way.** `f4b17f0`: a job without revisit pairs takes its distance scale from the root LingBot fit. Before, fusion stopped with `KeyError 'max_distance'`.
+
+**Root cause in the footage.**
+- 6 stretches of 8–20 s (about 75 s of 250 s) hold only low-detail frames.
+- Every 60 fps frame there has a Laplacian sharpness around 100, against about 350 near registered frames, with low motion.
+- COLMAP splits into 10 components, and LingBot cannot link them.
+- 111–121 s is sharp but unregistered: a matching failure.
+
+**User request: 1 + 2.**
+- `e8bba66`: the capture report flags low detail against the registered frames.
+- `c634acf`: unregistered, low-detail, unverified bridges keep only their pose, and the tour names the ranges.
+
+**Effect.**
+- Short videos changed by 1/5/4 frames only:
+  - workshop `phase3-005`;
+  - lantai3 `phase3-012`: frames 101–102.5 s;
+  - lantai2 `phase3-011`: frames 149.5–150.8 s.
+- Long video (`phase3-003` v1, `phase3-005` v2): 102 / 70 frames became path-only.
+- 272 / 151 unverified bridges remain, most of them frames of demoted COLMAP groups carried frame by frame by LingBot.
+- Floaters and breaks are essentially unchanged.
+- One v2 fusion attempt failed with an Open3D runtime error that did not reproduce on rerun.
+
 ### 3D Survey Site: one world per video — 4 December 2026
 
 **Goal (user).** A walk-through video becomes one 3D world: one traversal from the first frame to the last, no separate areas, delivered as one tour HTML (3D, denah, rough measurement). Approach A: LingBot gives every frame a pose, COLMAP groups snap where they pass the gates, doubtful parts are carried as bridges, and DA3 provides all depth.

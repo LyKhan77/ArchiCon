@@ -19,6 +19,9 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
   - Bridge runs are carried from the nearest trusted frames on both sides: placed frames and ICP-accepted bridges.
   - Bridge depth with too little overlap to verify fills only space no kept surface covers, and is reported as unverified.
 - **Path check.** Every camera step is compared with the job's own fastest COLMAP motion. Breaks are written to the fusion report and named in the tour limitations; the tour is still delivered.
+- **Low detail (2026-12-07).** One shared rule marks a frame as low detail when its sharpness is below 0.5 × the median of the frames COLMAP registered in the same video.
+  - The capture report blames confirmed gaps of such frames on "Blur / minim detail" and gives texture guidance. Before, they showed as "unknown" with "fixable during processing".
+  - Fusion keeps only the pose of a bridge that is unregistered, low detail and not ICP-verified. The tour names those time ranges ("hanya jalur, tanpa geometri").
 - **LingBot-Map v2 pilot** (`scripts/lingbot2_infer.py`, `.venv-lingbot2`, CC BY-NC; internal non-commercial use accepted).
   - Memory stays flat at 11.53 GiB up to 654 frames.
   - Camera positions are 2–7× less accurate than v1 on our portrait footage, and worse again with rotated input.
