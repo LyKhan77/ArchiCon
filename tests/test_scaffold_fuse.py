@@ -103,6 +103,10 @@ class BridgeVerdictTests(unittest.TestCase):
     def test_no_correspondences_is_unverified_not_an_error(self):
         self.assertEqual(load_script().bridge_verdict(dict(fitness=0., inlier_rmse=0.), self.reference), 'unverified')
 
+    def test_no_correspondences_stay_unverified_when_the_reference_has_none_either(self):
+        none = [dict(fitness=0., inlier_rmse=0.), dict(fitness=0., inlier_rmse=0.)]
+        self.assertEqual(load_script().bridge_verdict(dict(fitness=0., inlier_rmse=0.), none), 'unverified')
+
     def test_overlap_that_disagrees_is_rejected(self):
         self.assertEqual(load_script().bridge_verdict(dict(fitness=.7, inlier_rmse=.05), self.reference), 'rejected')
 

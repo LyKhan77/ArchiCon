@@ -100,9 +100,10 @@ def bridge_verdict(result, reference, low_detail=False):
     overlaps the model too little to test (ICP fitness below the gate's own fitness bound, FITNESS_FRACTION x the median
     reference fitness), as for an area only a demoted group saw; otherwise 'rejected': it overlaps and disagrees."""
     from room_reconstruction.dense_refine import FITNESS_FRACTION
-    if bridge_accepted(result, reference):
+    # No correspondences at all is never a match, even when the placed frames have none either.
+    if result['fitness'] > 0 and bridge_accepted(result, reference):
         return 'accepted'
-    if result['fitness'] < FITNESS_FRACTION * float(np.median([r['fitness'] for r in reference])):
+    if result['fitness'] <= 0 or result['fitness'] < FITNESS_FRACTION * float(np.median([r['fitness'] for r in reference])):
         # A frame the camera stage could not register and that holds little detail (capture report rule) keeps only its
         # pose: its depth and carried pose are both guesses, and fusing them made lantai3_part2 chaotic.
         return 'low_detail' if low_detail else 'unverified'
