@@ -341,7 +341,7 @@ def fuse(args):
                  viewer_triangles=len(viewer.faces))
     tour_files(out, 'lingbot-viewer.glb', bounds3, basis, c2w, data, workspace(args.manifest), floor, plan,
                f'{args.label} · mesh TSDF', f'{args.label} pilot, mesh TSDF ArchiCon',
-               ['Pilot eksperimen: pose dan depth LingBot-Map, digabung dengan TSDF CPU ArchiCon (filter S06, tanpa deteksi orang).',
+               ['Pilot eksperimen: pose dan depth LingBot-Map, digabung dengan TSDF GPU ArchiCon (filter S06, tanpa deteksi orang).',
                 'Skala relatif LingBot; arah atas dari rata-rata sumbu kamera.', 'Mesh viewer diringankan; mesh penuh: lingbot-mesh.glb.'],
                stats)
     report = dict(stage='lingbot_pilot_fuse', predictions=args.predictions, tsdf={k: v for k, v in parameters.items() if k != 'units'},
