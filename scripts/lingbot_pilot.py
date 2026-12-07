@@ -41,6 +41,8 @@ def next_interval(keyframe_interval):
 
 def infer(args):
     import numpy as np
+    from room_reconstruction.resources import start_host_memory_watchdog
+    start_host_memory_watchdog()
     if not args.gpu.startswith('GPU-'):
         raise ValueError('GPU UUID required')
     os.environ['CUDA_VISIBLE_DEVICES'] = args.gpu
@@ -289,13 +291,19 @@ def load_predictions(path):
 
 
 def fuse(args):
-    """TSDF mesh from LingBot depth with the baseline S06 filters and integration (server .venv-geometry)."""
+    """TSDF mesh from LingBot depth with the baseline S06 filters, integrated on the GPU (server .venv-geometry)."""
+    from room_reconstruction.pipeline_state import FileLock
+    from room_reconstruction.resources import start_host_memory_watchdog
+    start_host_memory_watchdog()
+    if not args.gpu.startswith('GPU-'):
+        raise ValueError('GPU UUID required')
+    os.environ['CUDA_VISIBLE_DEVICES'] = args.gpu  # before Open3D loads
     import numpy as np
     import open3d as o3d
     import trimesh
     from room_reconstruction.filtering import spatial_masks
     from room_reconstruction.full_surface import scene_parameters
-    from room_reconstruction.meshing import integrate_mesh
+    from room_reconstruction.meshing import integrate_mesh_gpu
     from room_reconstruction.mesh_audit import double_sided_glb
     data, c2w = load_predictions(workspace(args.predictions))
     out = workspace(args.output, exists=False)
@@ -307,7 +315,9 @@ def fuse(args):
     parameters = scene_parameters((depth[i][masks[i]] for i in range(len(depth))), args.voxel_divisor, 8)
     frames = ((dict(depth=depth[i], processed_rgb=data['images'][i], K=data['intrinsic'][i], w2c=data['extrinsic_w2c'][i]),
                masks[i]) for i in range(len(depth)))
-    mesh = integrate_mesh(frames, parameters['voxel_length'], parameters['sdf_trunc'], parameters['depth_trunc'])
+    # GPU VoxelBlockGrid, not the CPU volume: a noisy CPU volume over 654 frames exhausted the shared server's RAM.
+    with FileLock(ROOT / 'outputs/.locks' / f'{args.gpu}.lock'):
+        mesh = integrate_mesh_gpu(frames, parameters['voxel_length'], parameters['sdf_trunc'], parameters['depth_trunc'], device='CUDA:0')
     vertices = np.asarray(mesh.vertices); colors = np.rint(np.asarray(mesh.vertex_colors) * 255).astype(np.uint8)
     basis = horizontal_frame(c2w, vertices)
     display = vertices @ basis.T
@@ -399,6 +409,7 @@ def main():
     merge = sub.add_parser('fuse'); merge.add_argument('--predictions', required=True); merge.add_argument('--output', required=True)
     merge.add_argument('--manifest', required=True, help='S02 frame_manifest.json for frame IDs and timestamps')
     merge.add_argument('--label', default='LingBot-Map V1', help='model name shown in the tour title')
+    merge.add_argument('--gpu', required=True, help='GPU UUID for the TSDF')
     merge.add_argument('--confidence-quantile', type=float, default=.02); merge.add_argument('--voxel-divisor', type=float, default=100)
     args = parser.parse_args()
     dict(infer=infer, map=make_map, fuse=fuse)[args.action](args)

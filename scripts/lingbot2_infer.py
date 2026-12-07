@@ -82,6 +82,8 @@ def infer(args):
     import sys
     import time
     import numpy as np
+    from room_reconstruction.resources import start_host_memory_watchdog
+    start_host_memory_watchdog()  # outside the pipeline runner: same host RAM guard
     sys.path.insert(0, str(ROOT / 'scripts'))
     from lingbot_pilot import memory_fraction, workspace
     if not args.gpu.startswith('GPU-'):

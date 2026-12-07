@@ -217,6 +217,8 @@ def main(argv=None):
     parser.add_argument('--manifest', required=True, type=Path)
     args = parser.parse_args(argv)
     started = time.monotonic()
+    from room_reconstruction.resources import start_host_memory_watchdog
+    start_host_memory_watchdog()  # outside the pipeline runner: same host RAM guard
     from room_reconstruction.pipeline_layout import job_dir, resolve_run_dir
     from room_reconstruction.provenance import load_yaml
     if Path(sys.prefix).resolve() != (ROOT / '.venv-inference').resolve():

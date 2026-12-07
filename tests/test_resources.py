@@ -300,3 +300,19 @@ class PreflightTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MemoryWatchdogTests(unittest.TestCase):
+    MEMINFO = "MemTotal:       65000000 kB\nMemAvailable:    %d kB\n"
+
+    def test_low_host_memory_stops_the_process(self):
+        from room_reconstruction.resources import check_host_memory
+        stopped = []
+        check_host_memory(lambda: self.MEMINFO % (1024 * 1024), 2 * 1024 ** 3, lambda: stopped.append(True))
+        self.assertEqual(stopped, [True])
+
+    def test_enough_host_memory_lets_it_run(self):
+        from room_reconstruction.resources import check_host_memory
+        stopped = []
+        check_host_memory(lambda: self.MEMINFO % (4 * 1024 * 1024), 2 * 1024 ** 3, lambda: stopped.append(True))
+        self.assertEqual(stopped, [])

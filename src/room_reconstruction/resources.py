@@ -152,3 +152,36 @@ def evaluate_resources(*, gpus: Sequence[GPU], policy: ResourcePolicy, selector:
             "selected_gpu": asdict(selected) if selected else None,
             "logical_device": "cuda:0" if selected else None,
             "launch_environment": environment, "policy": asdict(policy)}
+
+
+WATCHDOG_MIN_HOST_GIB = 2  # same floor as the pipeline stage monitor (pipeline_state)
+
+
+def check_host_memory(read, min_bytes, stop) -> None:
+    """Call `stop` when host MemAvailable (from `read()`, /proc/meminfo text) is below `min_bytes`."""
+    if parse_mem_available(read()) < min_bytes:
+        stop()
+
+
+def start_host_memory_watchdog(policy: ResourcePolicy | None = None, interval: float = 1.0) -> None:
+    """Guard for experiment scripts that run outside the pipeline runner (a CPU TSDF there exhausted the shared
+    server's RAM on 2026-12-07): refuse to start below the policy's host floor, then exit the process with code 70 when
+    MemAvailable drops below WATCHDOG_MIN_HOST_GIB, as the pipeline stage monitor does."""
+    import os
+    import sys
+    import threading
+    import time
+    from pathlib import Path
+    policy = policy or ResourcePolicy()
+    read = lambda: Path('/proc/meminfo').read_text()
+    def refuse():
+        raise SystemExit(f'Host MemAvailable below {policy.min_host_available_gib} GiB; not starting')
+    check_host_memory(read, policy.min_host_available_gib * 1024 ** 3, refuse)
+    def stop():
+        print(f'Host MemAvailable below {WATCHDOG_MIN_HOST_GIB} GiB; stopping to protect the server', file=sys.stderr, flush=True)
+        os._exit(70)
+    def watch():
+        while True:
+            check_host_memory(read, WATCHDOG_MIN_HOST_GIB * 1024 ** 3, stop)
+            time.sleep(interval)
+    threading.Thread(target=watch, daemon=True).start()
