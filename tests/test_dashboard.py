@@ -171,6 +171,15 @@ p.write_text(json.dumps({'execution_status':'completed','review_status':'pending
         self.audit_run(self.job(),{'run_id':'r1','status':'failed'})
         self.assertEqual(snapshot(self.root,'existing')['capture_quality']['status'],'risk')
 
+    def test_trajectory_stage_keeps_audit_for_capture_quality(self):
+        directory=self.job();self.audit_run(directory)
+        stages=json.loads((directory/'stages.json').read_text())
+        stages['S02T_trajectory']=[{'run_id':'r2','status':'passed'}]  # starts with S02 but holds no frame manifest
+        atomic_json(directory/'stages.json',stages);atomic_json(self.root/'outputs/r2/report.json',{'stage':'hybrid_trajectory'})
+        view=snapshot(self.root,'existing')
+        self.assertIsNotNone(view['capture_quality'])
+        self.assertEqual(view['capture_quality']['range_seconds'],[0.0,3.0])
+
     def test_snapshot_capture_quality_absent_before_audit(self):
         self.job()
         self.assertIsNone(snapshot(self.root,'existing')['capture_quality'])

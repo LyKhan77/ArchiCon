@@ -63,21 +63,22 @@ def snapshot(root, job_id):
             last_run=rid
             try:
                 run=resolve_run_dir(root, rid)
-                if name.startswith('S02'): audit_run=run
-                if name.startswith('S03'):
+                # Exact prefixes: S02T_trajectory and other S02*/S03* stages hold no frame manifest or camera report.
+                if name.startswith('S02_'): audit_run=run
+                if name.startswith('S03_'):
                     camera_run=run
                     report=read_json(run/'report.json')
                     if 'selected_frame_count' in report and 'accepted_union_count' in report:
                         camera_coverage=dict(attempted=report['selected_frame_count'],processed=report['accepted_union_count'],
                                              gaps=report.get('missing_frame_ids',[]),full_room_reconstruction_complete=False)
-                if name.startswith('S02'):
+                if name.startswith('S02_'):
                     images=sorted((run/'review').glob('overview*.jpg'))[:2]
                 elif name.startswith('S06R'):
                     images=[run/'overview.png', run/'full_path_review.jpg']
                 else: images=[]
                 for image in images:
                     if image.is_file() and not image.is_symlink() and image.stat().st_size<=8*1024**2:
-                        previews.append(dict(path=str(image.relative_to(root)), label='Frame sumber' if name.startswith('S02') else 'Preview rekonstruksi'))
+                        previews.append(dict(path=str(image.relative_to(root)), label='Frame sumber' if name.startswith('S02_') else 'Preview rekonstruksi'))
             except (OSError, ValueError):
                 pass
     logs=directory/'logs' if (directory/'logs').is_dir() else directory

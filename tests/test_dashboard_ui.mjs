@@ -21,22 +21,18 @@ test('dashboard exposes the simple global review session contract', async () => 
   assert.match(css, /review-session/);
 });
 
-test('dashboard exposes the loop-check card, decision endpoint and browser notification', async () => {
+test('dashboard groups the Hybrid stages and links a stopped job to the capture report', async () => {
   const [html, js, css] = await Promise.all([
     read('web/dashboard/index.html'),
     read('web/dashboard/dashboard.js'),
     read('web/dashboard/dashboard.css'),
   ]);
-  assert.match(html, /id="loop-check"/);
-  assert.match(html, /Setujui, lanjut depth/);
-  assert.match(html, /Tolak, pakai baseline/);
-  assert.match(html, /Aktifkan notifikasi/);
-  assert.match(js, /\/loop-check/);
-  assert.match(js, /awaiting_loop_check/);
-  assert.match(js, /Menunggu cek loop/);
-  assert.match(js, /Notification\.requestPermission/);
-  assert.match(js, /\(!\) /);
-  assert.match(css, /loop-check/);
+  assert.match(js, /\['audit','Audit video','S02_'\]/);
+  assert.match(js, /\['trajectory','Lintasan LingBot','S02T'\]/);
+  assert.match(js, /\['world','Penyatuan satu dunia','S06H'\]/);
+  assert.match(html, /Unduh laporan Kualitas Rekaman/);
+  assert.match(js, /stop-capture-report/);
+  for (const text of [html, js, css]) assert.doesNotMatch(text, /loop-check|awaiting_loop|cek loop/i);
 });
 
 test('dashboard exposes storage compaction with a dry-run confirmation', async () => {

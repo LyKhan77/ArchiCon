@@ -405,7 +405,7 @@ OLD_FLOW = 'Job ini memakai alur lama (gabungan area atau cek loop). Jalankan ul
 
 
 def check_hybrid_processing(processing):
-    """Hybrid is the only path: S06G global alignment and the continuity loop check no longer exist."""
+    """Hybrid is the only path: S06G global alignment and the continuity step no longer exist."""
     if processing.get('global_alignment') or (processing.get('continuity') or {}).get('enabled'):
         raise ValueError(OLD_FLOW)
 
