@@ -1,4 +1,5 @@
 import importlib.util
+from pathlib import Path
 import unittest
 
 import numpy as np
@@ -154,6 +155,16 @@ class TrustedCarryTests(unittest.TestCase):
         pose = hybrid_fuse.carry_from_trusted(3., lingbot['b'], dict(p=(0., at(0)), q=(2., at(5))), lingbot, 1.)
         self.assertAlmostEqual(pose[0, 3], 6.)
 
+
+
+class WorldComponentTests(unittest.TestCase):
+    def test_world_component_points_at_hash_bound_files(self):
+        component = hybrid_fuse.world_component(Path('/r'), Path('/r/outputs/x/fuse'), ['main', 'component_001'])
+        self.assertEqual(component['id'], 'world')
+        self.assertEqual(component['mesh'], 'outputs/x/fuse/world.glb')
+        self.assertEqual(component['cameras'], 'outputs/x/fuse/undistorted/cameras.json')
+        self.assertEqual(component['render_manifest'], 'outputs/x/fuse/render-manifest.json')
+        self.assertEqual(component['source_component_ids'], ['main', 'component_001'])
 
 if __name__ == '__main__':
     unittest.main()

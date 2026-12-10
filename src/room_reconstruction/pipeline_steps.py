@@ -152,6 +152,8 @@ def stage_command(root, stage, **params):
     scripts = dict(audit=('.venv', 'audit_video.py'), camera=('.venv', 'reconstruct_full_cameras.py'),
                    trajectory=('.venv-lingbot', 'run_hybrid_trajectory.py'),
                    place=('.venv-geometry', 'run_hybrid_place.py'),
+                   bridges=('.venv-inference', 'run_hybrid_bridges.py'),
+                   fuse=('.venv-geometry', 'run_hybrid_fuse.py'),
                    loop_pairs=('.venv', 'loop_pairs.py'),
                    depth=('.venv-inference', 'run_full_depth.py'),
                    surface=('.venv-geometry', 'build_full_surface.py'),

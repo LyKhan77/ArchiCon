@@ -1,4 +1,9 @@
+import importlib.util
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -111,6 +116,24 @@ class RigidGroupTests(unittest.TestCase):
             target[f][:3, 3] = [2. * k, 0, 0]
         self.assertEqual(hybrid_bridges.rigid_group_poses(colmap, target), {})
 
+
+
+def load_bridges_script():
+    spec = importlib.util.spec_from_file_location(
+        'run_hybrid_bridges', Path(__file__).resolve().parents[1] / 'scripts/run_hybrid_bridges.py')
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    return module
+
+
+class EmptyBridgeTests(unittest.TestCase):
+    def test_empty_bridge_plan_skips_da3(self):
+        script = load_bridges_script()
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'run'; out.mkdir()
+            with patch.dict(sys.modules, {'torch': None}):  # importing torch would raise
+                report = script.write_empty(out, plan=dict(root='main', bridges=[], scale=1.0))
+            self.assertEqual((report['bridges'], report['artifacts']), (0, []))
+            self.assertTrue((out / 'report.json').is_file())
 
 if __name__ == '__main__':
     unittest.main()
