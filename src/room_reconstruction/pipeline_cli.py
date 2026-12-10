@@ -356,6 +356,7 @@ def apply_manual_review(root,job,result_file,*,review_input=None):
         cid=job['job_id'][:22]+f'_r{round_number}c{i+1}';candidate_dir=job_dir(root,cid) if job.get('layout_version')==2 else root/'outputs'/cid
         candidate=dict(job,job_id=cid,processing={**job['processing'],**preset['processing']},refinement_start=preset['start_stage'],
             reuse=dict(audit_run=baseline['audit_run'],camera_run=baseline['camera_run'],components=baseline['components'],tour_run=baseline['tour_run'],
+                       trajectory_run=baseline.get('trajectory_run'),hybrid=baseline.get('hybrid'),
                        failed_components=baseline.get('failed_components',[])))
         if not candidate_dir.exists():candidate_dir.mkdir(parents=True);atomic_json(candidate_dir/'job.json',candidate)
         else:candidate=json.loads((candidate_dir/'job.json').read_text())

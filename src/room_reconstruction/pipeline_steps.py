@@ -14,6 +14,7 @@ import subprocess
 
 from .provenance import sha256_file
 from .pipeline_layout import resolve_run_dir,run_index_path,job_asset
+from .pipeline_hybrid import CAPTURE_HINT, NO_COMPONENT, check_trajectory, hybrid_world, trajectory_stage, world_artifacts
 from .scope import normalize_scope
 
 
@@ -297,14 +298,16 @@ def _coverage(audit, selected):
                 full_room_reconstruction_complete=False)
 
 
-def _tour_config(job, components, coverage):
+def _tour_config(job, components, coverage, extra=()):
+    processing = job.get('processing', {})
     return dict(title=job.get('title', Path(job['input_video']).stem + ' · ruang dan lintasan'),
                 source=job['input_video'], scope=job.get('scope'), components=components, coverage=coverage,
-                viewer_voxel_divisor=job.get('processing', {}).get('viewer_voxel_divisor', 450),
+                viewer_voxel_divisor=processing.get('viewer_voxel_divisor', 450),
+                viewer_divisor_explicit='viewer_voxel_divisor' in processing,
                 limitations=[f"{coverage['processed']} dari {coverage['attempted']} keyframe diproses; "
                              f"{len(coverage['gaps'])} keyframe belum memiliki geometri.",
-                             'Komponen memiliki koordinat dan skala terpisah; belum disejajarkan.',
-                             'Anotasi manual belum ditinjau. Kaca dan permukaan reflektif dapat menimbulkan artefak.'])
+                             'Anotasi manual belum ditinjau. Kaca dan permukaan reflektif dapat menimbulkan artefak.',
+                             *extra])
 
 
 def _validate_tour(root, directory, components):
@@ -341,15 +344,14 @@ def _tour_components(components, global_component=None):
     return [global_component] + [row for row in components if row['id'] not in merged]
 
 
-def _bundle_files(root, audit, tour, components, selected, global_component=None):
-    tour_components = _tour_components(components, global_component)
-    required = {p for p in _validate_tour(root, tour, tour_components) if not p.name.endswith("-sections.json")}
+def _bundle_files(root, audit, tour, components, selected, world):
+    required = {p for p in _validate_tour(root, tour, [world['component']]) if not p.name.endswith("-sections.json")}
+    required.update(world_artifacts(root, world))
     required.update(tour / name for name in ("status.json", "manifest.json", "tour-data.json"))
     if (tour / "report.json").is_file(): required.add(tour / "report.json")
     required.update(audit / name for name in ("status.json", "frame_manifest.json", "audit_report.json"))
     groups, evidence = [], {}
     for row, internal in zip(components, selected, strict=True):
-        required.update(_local(root, row[k], outputs=True) for k in ("mesh", "render_manifest", "cameras"))
         render = _run(root, row["render_run"])
         required.update(render / name for name in ("status.json", "report.json"))
         overview = [p for p in (render / "overview.png", render / "full_path_review.jpg") if p.is_file()]
@@ -376,8 +378,9 @@ def _bundle_files(root, audit, tour, components, selected, global_component=None
             values = evidence[component_id][category]
             if relative not in values: values.append(relative)
         return True
-    # First reserve a source image, source/render comparison and overview for
-    # every world. Contacts and additional frames cannot displace this minimum.
+    # The fused world's render comes first; then a source image, source/render comparison and overview for
+    # every component. Contacts and additional frames cannot displace this minimum.
+    include(root / world["overview"])
     for component_id, categories in groups:
         problems = []
         for category, paths in categories.items():
@@ -469,6 +472,8 @@ def run_server(root, job_dir, job, runner):
     if refinement == 'S06':
         reuse['components'] = [{k: v for k, v in row.items() if k not in ('surface_run', 'render_run')}
                                for row in reuse.get('components', [])]
+        # Placement and bridges read only S05 depth, which an S06 refinement keeps: only the fusion reruns.
+        reuse['hybrid'] = {k: v for k, v in (reuse.get('hybrid') or {}).items() if k in ('place_run', 'bridges_run')}
     config = str(_local(root, job['machine_config']).relative_to(root))
     common = dict(timeout=processing.get('stage_timeout_seconds', 21600))
     if reuse.get('audit_run'):
@@ -489,6 +494,11 @@ def run_server(root, job_dir, job, runner):
     _status(audit, 'video_audit', 'complete')
     if _json(audit / 'frame_manifest.json').get('source_sha256') != job['input_sha256']:
         raise ValueError('Audit source SHA mismatch')
+    # Right after the audit: a video too long for one LingBot path stops before the long camera/depth work.
+    if reuse.get('trajectory_run'):
+        trajectory = _run(root, reuse['trajectory_run']); check_trajectory(trajectory, audit)
+    else:
+        trajectory = trajectory_stage(root, job_dir, audit, config, runner, common)
     if reuse.get('camera_run'):
         camera = _run(root, reuse['camera_run'])
     else:
@@ -501,9 +511,6 @@ def run_server(root, job_dir, job, runner):
         camera = runner.run('S03_camera', [audit, root / config], params, stage_command(root, 'camera', **params),
                             expected=('report.json', 'manifest.json'), **common)
     _validate_camera(root, camera, audit, job['input_sha256'])
-    if not reuse.get('camera_run'):
-        from .pipeline_continuity import choose_camera
-        camera = choose_camera(root, job_dir, job, audit, camera, runner, common, config)
     # A downstream refinement cannot erase failures of omitted upstream maps.
     failed_components = [dict(item) for item in reuse.get('failed_components',[])]
     def failure(row, stage, exc):
@@ -574,43 +581,34 @@ def run_server(root, job_dir, job, runner):
     _write(job_dir / 'component-failures.json', dict(failed_components=failed_components, coverage=coverage))
     if not components:
         reasons = '; '.join(f"{row['id']}: {row['reason']}" for row in failed_components)
-        raise ComponentDataError('No valid component remains; see component-failures.json. ' + reasons)
-    global_info, global_artifacts = None, []
-    if processing.get('global_alignment', False):
-        global_info, global_artifacts = _global_stage(root, job_dir, job, components, runner, common)
-    global_component = global_info['component'] if global_info else None
+        raise ComponentDataError(NO_COMPONENT + CAPTURE_HINT + ' No valid component remains; see component-failures.json. '
+                                 + reasons)
+    world = hybrid_world(root, job_dir, job, audit, trajectory, components, runner, common, reuse.get('hybrid'))
     if failed_components: reuse.pop('tour_run', None)
-    if global_component: reuse.pop('tour_run', None)
     if reuse.get('tour_run'):
         tour = _run(root, reuse['tour_run'])
     else:
+        from .hybrid_tour import world_limitations
         tour_config = job_asset(root,job_dir,'config','tour-config.json')
-        tour_components = _tour_components(components, global_component)
-        config_data = _tour_config(job, tour_components, coverage)
-        if global_info:
-            config_data['global_architecture'] = global_info
-        _write(tour_config, config_data)
+        _write(tour_config, _tour_config(job, [world['component']], world['coverage'],
+                                         extra=world_limitations(_json(_local(root, world['report'], outputs=True)))))
         params = dict(config=str(tour_config.relative_to(root)))
-        inputs = [tour_config] + [_local(root, row[k], outputs=True) for row in tour_components for k in ('mesh', 'render_manifest', 'cameras')]
+        inputs = [tour_config] + [_local(root, world['component'][k], outputs=True) for k in ('mesh', 'render_manifest', 'cameras')]
         tour = runner.run('S07_tour', inputs, params, stage_command(root, 'tour', **params),
                           expected=('tour-data.json', 'manifest.json'), **common)
-    artifacts, qa, evidence = _bundle_files(root, audit, tour, components, successful, global_component)
-    inventory = {item['file']: item for item in artifacts + global_artifacts}
-    artifacts = [inventory[key] for key in sorted(inventory)]
+    artifacts, qa, evidence = _bundle_files(root, audit, tour, components, successful, world)
     # Resolver metadata is part of the verified transfer, so laptop packaging
     # can locate nested stages without server-specific absolute paths.
-    run_ids={audit.name,camera.name,tour.name}
-    if global_info: run_ids.add(global_info['run_id'])
+    run_ids={audit.name,camera.name,tour.name,trajectory.name,world['place_run'],world['bridges_run'],world['fuse_run']}
     run_ids.update(row[key] for row in components for key in ('depth_run','surface_run','render_run'))
     for identifier in sorted(run_ids):
         index=run_index_path(root,identifier)
         if index.is_file():
             artifacts.append(dict(file=str(index.relative_to(root)),sha256=sha256_file(index),size_bytes=index.stat().st_size))
     bundle = dict(schema_version=1, job_id=job['job_id'], input_sha256=job['input_sha256'],
-                  scope=job.get('scope'),
-                  audit_run=audit.name, camera_run=camera.name, coverage=coverage, components=components,
+                  scope=job.get('scope'), audit_run=audit.name, trajectory_run=trajectory.name, camera_run=camera.name,
+                  coverage=world['coverage'], components=components, hybrid=world,
                   tour_run=tour.name, artifacts=artifacts, qa=qa, qa_component_evidence=evidence)
     if failed_components: bundle['failed_components'] = failed_components
-    if global_info: bundle['global_architecture'] = global_info
     _write(job_dir / 'bundle.json', bundle)
     return bundle

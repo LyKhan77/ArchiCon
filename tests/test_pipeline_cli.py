@@ -138,7 +138,8 @@ class PipelineCLITests(unittest.TestCase):
             atomic_json(directory/'job.json',job)
             bundle=dict(schema_version=1,job_id='job',input_sha256='a'*64,components=[{'id':'main'}],
                 audit_run='audit',camera_run='camera',tour_run='tour',artifacts=[],qa=['qa.png'],
-                qa_component_evidence={'main':{'complete':True}},coverage={'attempted':3,'processed':3,'gaps':[]})
+                qa_component_evidence={'main':{'complete':True}},coverage={'attempted':3,'processed':3,'gaps':[]},
+                trajectory_run='trajectory',hybrid=dict(place_run='place',bridges_run='bridges',fuse_run='fuse'))
             bundle['failed_components']=[dict(id='small_rejected_map',stage='S03_camera',reason='Too few observations')]
             atomic_json(directory/'review-bundle.json',bundle)
             finalize_delivery(root,product,bundle,None,None,pending=True)
@@ -174,6 +175,8 @@ class PipelineCLITests(unittest.TestCase):
             self.assertEqual(next_packet['review_round'],1);self.assertIn('filter_stricter',next_packet['candidates'])
             candidate_job=json.loads((candidate_dir/'job.json').read_text())
             self.assertEqual(candidate_job['reuse'].get('failed_components'),bundle['failed_components'])
+            self.assertEqual(candidate_job['reuse']['trajectory_run'],'trajectory')
+            self.assertEqual(candidate_job['reuse']['hybrid'],bundle['hybrid'])
 
 
 class CompactCommandTests(unittest.TestCase):

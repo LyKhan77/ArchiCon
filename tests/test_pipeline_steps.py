@@ -39,6 +39,42 @@ def component(root, name, ids):
     return directory, frames
 
 
+def fake_world(root, rows, breaks=0):
+    """Trajectory, placement, bridge and fuse runs of a fused world over the job component `rows`."""
+    from room_reconstruction.hybrid_fuse import world_component
+    out = root / 'outputs'
+    write(out / 'trajectory/status.json', dict(stage='hybrid_trajectory', status='complete'))
+    write(out / 'trajectory/report.json', dict(stage='hybrid_trajectory', audit_run='audit'))
+    (out / 'trajectory/predictions.npz').write_bytes(b'npz')
+    write(out / 'place/status.json', dict(stage='hybrid_place', status='complete'))
+    (out / 'place/poses.npz').write_bytes(b'poses')
+    write(out / 'place/report.json', dict(depth_runs={r['id']: r['depth_run'] for r in rows},
+        placement=dict(root=rows[0]['id'], accepted=[r['id'] for r in rows], rejected={})))
+    write(out / 'bridges/status.json', dict(stage='hybrid_bridges', status='complete'))
+    write(out / 'bridges/report.json', dict(stage='hybrid_bridges', bridges=0, artifacts=[]))
+    fuse = out / 'fuse'
+    mesh = fuse / 'world.glb'; mesh.parent.mkdir(parents=True, exist_ok=True)
+    mesh.write_bytes(b'world ' + ' '.join(r['id'] for r in rows).encode())
+    frames = [dict(f, source='placed') for r in rows for f in _read(root / r['camera_component'] / 'undistorted/cameras.json')['frames']]
+    cameras = write(fuse / 'undistorted/cameras.json', dict(frames=frames))
+    write(fuse / 'render-manifest.json', dict(stage='hybrid_fusion', world_to_viewer=np.eye(4).tolist(),
+        input_and_source_hashes={str(cameras.relative_to(root)): sha256_file(cameras)},
+        artifacts=[dict(file='world.glb', sha256=sha256_file(mesh))]))
+    write(fuse / 'component.json', world_component(root, fuse, [r['id'] for r in rows]))
+    (fuse / 'overview.png').write_bytes(b'png')
+    inputs = {str(p.relative_to(root)): sha256_file(p) for p in (out / 'place/poses.npz', out / 'place/report.json',
+              out / 'trajectory/predictions.npz', out / 'bridges/report.json')}
+    write(fuse / 'report.json', dict(stage='hybrid_fusion', inputs=inputs, bridges=[],
+        path=dict(breaks=[dict(numbers=[1, 2], times=[0., .5])] * breaks), low_detail=dict(frames=0, ranges=[]),
+        unverified=dict(frames=[], integrated_pixel_share=0.),
+        meshes=dict(owned=dict(stacking=dict(fraction=.01), floaters=dict(p90=.02)))))
+    write(fuse / 'status.json', dict(stage='hybrid_fuse', status='complete'))
+    return fuse
+
+
+HYBRID_RUNS = {'S02T_trajectory': 'trajectory', 'S06H_place': 'place', 'S06H_bridges': 'bridges', 'S06H_fuse': 'fuse'}
+
+
 class PipelineStepsTests(unittest.TestCase):
     def test_global_tour_groups_connected_worlds_and_keeps_every_fallback(self):
         rows = [dict(id=key) for key in ('main', 'a', 'b', 'c')]
@@ -48,47 +84,6 @@ class PipelineStepsTests(unittest.TestCase):
         self.assertEqual([row['id'] for row in rows], ['main', 'a', 'b', 'c'])
         with self.assertRaises(ValueError):
             steps._tour_components(rows, dict(id='architecture', source_component_ids=['a', 'missing']))
-
-    def test_global_stage_no_alignment_preserves_existing_tour_and_transfers_evidence(self):
-        from room_reconstruction.global_architecture import build_architecture
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve(); job, _ = self.fixture(root)
-            job['processing'] = dict(global_alignment=True)
-            runner = unittest.mock.Mock()
-            def execute(stage, inputs, params, command, **kwargs):
-                self.assertEqual(stage, 'S06G_global')
-                run = root / 'outputs/global'; run.mkdir(); products = run / 'products'; products.mkdir()
-                report = build_architecture(root, products, _read(root / params['config']))
-                write(run / 'status.json', dict(stage='global_architecture', status='complete'))
-                write(run / 'report.json', report)
-                return run
-            runner.run.side_effect = execute
-            bundle = steps.run_server(root, root / 'outputs/test_job', job, runner)
-            self.assertEqual(bundle['global_architecture']['status'], 'no_alignment')
-            self.assertIsNone(bundle['global_architecture']['component'])
-            self.assertEqual(bundle['tour_run'], 'tour')
-            self.assertTrue(any(item['file'].endswith('products/alignment.json') for item in bundle['artifacts']))
-            self.assertEqual(bundle['coverage']['processed'], 3)
-
-    def test_global_root_can_be_an_accepted_area_when_main_is_absent(self):
-        from room_reconstruction.global_architecture import build_architecture
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve(); job, _ = self.fixture(root)
-            job['processing'] = dict(global_alignment=True)
-            job['reuse']['components'][0]['id'] = 'room'
-            self.refresh_tour(root, job)
-            runner = unittest.mock.Mock()
-            def execute(stage, inputs, params, command, **kwargs):
-                config = _read(root / params['config'])
-                self.assertEqual(config['root_component'], 'room')
-                run = root/'outputs/global'; run.mkdir(); products = run/'products'; products.mkdir()
-                report = build_architecture(root, products, config)
-                write(run/'status.json', dict(stage='global_architecture', status='complete'))
-                write(run/'report.json', report)
-                return run
-            runner.run.side_effect = execute
-            bundle = steps.run_server(root, root/'outputs/test_job', job, runner)
-            self.assertEqual(bundle['global_architecture']['aligned_components'], ['room'])
 
     def test_bundle_transfers_registry_for_nested_export(self):
         from room_reconstruction.pipeline_layout import create_job_dir,reserve_run
@@ -201,18 +196,15 @@ class PipelineStepsTests(unittest.TestCase):
             world_to_viewer=np.eye(4).tolist(), input_and_source_hashes={
                 str(camera / 'undistorted/cameras.json'): sha256_file(camera / 'undistorted/cameras.json')},
             artifacts=[dict(file=mesh.name, sha256=sha256_file(mesh), size_bytes=mesh.stat().st_size)]))
-        tour = root / 'outputs/tour'
-        data = write(tour / 'tour-data.json', dict(components=[dict(id='main', stats=dict(viewpoints=3))]))
-        write(tour / 'status.json', dict(stage='room_tour_export', status='exported'))
-        write(tour / 'manifest.json', dict(stage='room_tour_export', input_hashes={
-            str(mesh.relative_to(root)): sha256_file(mesh),
-            str((render / 'manifest.json').relative_to(root)): sha256_file(render / 'manifest.json'),
-            str((camera / 'undistorted/cameras.json').relative_to(root)): sha256_file(camera / 'undistorted/cameras.json')},
-            artifacts=[dict(file=data.name, sha256=sha256_file(data), size_bytes=data.stat().st_size)]))
-        reuse = dict(audit_run='audit', camera_run='camera', tour_run='tour', components=[dict(id='main', name='Main',
+        write(root / 'outputs/tour/status.json', dict(stage='room_tour_export', status='exported'))
+        (root / 'configs').mkdir(); (root / 'configs/server.yaml').write_text('compute: {}\n')
+        reuse = dict(audit_run='audit', camera_run='camera', tour_run='tour', trajectory_run='trajectory',
+            hybrid=dict(place_run='place', bridges_run='bridges', fuse_run='fuse'), components=[dict(id='main', name='Main',
             camera_component=relative, depth_run='depth', surface_run='surface', render_run='render')])
-        return dict(job_id='test_job', input_video='raw_videos/test.mov', input_sha256=digest,
-                    machine_config='configs/server.yaml', reuse=reuse), mesh
+        job = dict(job_id='test_job', input_video='raw_videos/test.mov', input_sha256=digest,
+                   machine_config='configs/server.yaml', reuse=reuse)
+        self.refresh_tour(root, job)
+        return job, mesh
 
     def add_world(self, root, job, name, ids):
         camera, frames = component(root, name, ids)
@@ -243,14 +235,20 @@ class PipelineStepsTests(unittest.TestCase):
         return row
 
     def refresh_tour(self, root, job):
-        hashes={}; components=[]
-        for row in job['reuse']['components']:
-            render=root / 'outputs' / row['render_run']
-            for path in (render / 'room-full.glb',render / 'manifest.json',root / row['camera_component'] / 'undistorted/cameras.json'):
-                hashes[str(path.relative_to(root))]=sha256_file(path)
-            components.append(dict(id=row['id'],stats=dict(viewpoints=3)))
-        tour=root / 'outputs/tour'; data=write(tour / 'tour-data.json',dict(components=components))
+        """Fused world over the job's components and a tour exported from it."""
+        fuse=fake_world(root,job['reuse']['components'])
+        hashes={str(p.relative_to(root)):sha256_file(p) for p in (fuse / 'world.glb',fuse / 'render-manifest.json',
+                                                                   fuse / 'undistorted/cameras.json')}
+        tour=root / 'outputs/tour'; data=write(tour / 'tour-data.json',dict(components=[dict(id='world',stats=dict(viewpoints=3))]))
         write(tour / 'manifest.json',dict(input_hashes=hashes,artifacts=[dict(file=data.name,sha256=sha256_file(data))]))
+
+    def accepted_runner(self, root, job, count):
+        """Runner for a job whose first `count` components survive: rebuilds the world and tour from them."""
+        def run(stage, *args, **kwargs):
+            self.refresh_tour(root, dict(job, reuse=dict(job['reuse'], components=job['reuse']['components'][:count])))
+            return root / 'outputs' / {**HYBRID_RUNS, 'S07_tour': 'tour'}[stage]
+        runner=unittest.mock.Mock();runner.run.side_effect=run
+        return runner
 
     def evidence(self,root,row,size=16):
         render=root / 'outputs' / row['render_run']; records=[]
@@ -275,12 +273,7 @@ class PipelineStepsTests(unittest.TestCase):
             root=Path(tmp).resolve();job,_=self.fixture(root)
             bad=self.add_world(root,job,'bad',['f2','f3','f4'])
             path=root / 'outputs/depth_bad/manifest.json';doc=_read(path);doc['selected_frames']=[];write(path,doc)
-            def export(*args,**kwargs):
-                accepted=dict(job,reuse=dict(job['reuse'],components=job['reuse']['components'][:1]))
-                self.refresh_tour(root,accepted)
-                return root / 'outputs/tour'
-            runner=unittest.mock.Mock();runner.run.side_effect=export
-            result=steps.run_server(root,root / 'outputs/test_job',job,runner)
+            result=steps.run_server(root,root / 'outputs/test_job',job,self.accepted_runner(root,job,1))
             self.assertEqual([c['id'] for c in result['components']],['main'])
             self.assertEqual(result['coverage']['gaps'],['f3','f4'])
             self.assertEqual(result['failed_components'][0]['id'],'bad')
@@ -319,11 +312,7 @@ class PipelineStepsTests(unittest.TestCase):
             root=Path(tmp).resolve();job,_=self.fixture(root)
             bad=self.add_world(root,job,'bad',['f2','f3','f4']);self.evidence(root,bad)
             (root / 'outputs/render_bad/frames/f0.png').write_bytes(b'changed')
-            def export(*args,**kwargs):
-                accepted=dict(job,reuse=dict(job['reuse'],components=job['reuse']['components'][:1]))
-                self.refresh_tour(root,accepted);return root / 'outputs/tour'
-            runner=unittest.mock.Mock();runner.run.side_effect=export
-            result=steps.run_server(root,root / 'outputs/test_job',job,runner)
+            result=steps.run_server(root,root / 'outputs/test_job',job,self.accepted_runner(root,job,1))
             self.assertEqual([c['id'] for c in result['components']],['main'])
             self.assertIn('SHA',result['failed_components'][0]['reason'])
 
@@ -361,6 +350,12 @@ class PipelineStepsTests(unittest.TestCase):
             self.assertEqual(result['coverage'], dict(attempted=5, processed=3, gaps=['f3', 'f4'],
                                                       full_room_reconstruction_complete=False))
             self.assertEqual(result['components'][0]['mesh'], str(mesh.relative_to(root)))
+            self.assertEqual(result['hybrid']['component']['id'], 'world')
+            self.assertEqual(result['trajectory_run'], 'trajectory')
+            files = {a['file'] for a in result['artifacts']}
+            self.assertIn('outputs/fuse/world.glb', files)
+            self.assertNotIn(str(mesh.relative_to(root)), files)  # per-component meshes stay in their attempts
+            self.assertEqual(result['qa'][0], 'outputs/fuse/overview.png')
             self.assertTrue(all(not Path(a['file']).is_absolute() for a in result['artifacts']))
             self.assertTrue((root / 'outputs/test_job/bundle.json').is_file())
 
@@ -372,10 +367,10 @@ class PipelineStepsTests(unittest.TestCase):
 
     def test_reused_tour_mesh_may_be_identical_delivery_copy(self):
         with TemporaryDirectory() as tmp:
-            root = Path(tmp); job, mesh = self.fixture(root)
-            delivery = root / 'outputs/delivery/copy.glb'; delivery.parent.mkdir(); delivery.write_bytes(mesh.read_bytes())
+            root = Path(tmp); job, mesh = self.fixture(root); world = root / 'outputs/fuse/world.glb'
+            delivery = root / 'outputs/delivery/copy.glb'; delivery.parent.mkdir(); delivery.write_bytes(world.read_bytes())
             path = root / 'outputs/tour/manifest.json'; doc = json.loads(path.read_text())
-            del doc['input_hashes'][str(mesh.relative_to(root))]
+            del doc['input_hashes'][str(world.relative_to(root))]
             doc['input_hashes'][str(delivery.relative_to(root))] = sha256_file(delivery); write(path, doc)
             result = steps.run_server(root, root / 'outputs/test_job', job, unittest.mock.Mock())
             self.assertEqual(result['components'][0]['mesh'], str(mesh.relative_to(root)))
@@ -490,38 +485,63 @@ class PipelineStepsTests(unittest.TestCase):
                 calls.append((stage, inputs, params, command, options))
                 return root / 'outputs' / {'S02_audit': 'audit', 'S03_camera': 'camera',
                     'S05_depth_main': 'depth', 'S06_surface_main': 'surface',
-                    'S06R_render_main': 'render', 'S07_tour': 'tour'}[stage]
+                    'S06R_render_main': 'render', 'S07_tour': 'tour', **HYBRID_RUNS}[stage]
             runner = unittest.mock.Mock(); runner.run.side_effect = execute
             probe = unittest.mock.Mock(stdout=json.dumps(dict(format=dict(duration='900.25'))))
             with patch.object(steps.subprocess, 'run', return_value=probe):
                 result = steps.run_server(root, root / 'outputs/test_job', job, runner)
-            self.assertEqual(len(calls), 6)
-            self.assertEqual([c[0] for c in calls], ['S02_audit', 'S03_camera', 'S05_depth_main',
-                                                    'S06_surface_main', 'S06R_render_main', 'S07_tour'])
-            self.assertEqual([c[0] for c in calls if c[4].get('gpu')], ['S05_depth_main', 'S06_surface_main'])
-            self.assertEqual(calls[3][3][calls[3][3].index('--multiview-neighbors')+1], '8')
-            self.assertEqual(calls[1][2]['matching'],'exhaustive')
-            camera_command=calls[1][3]
+            self.assertEqual([c[0] for c in calls], ['S02_audit', 'S02T_trajectory', 'S03_camera', 'S05_depth_main',
+                                                    'S06_surface_main', 'S06R_render_main', 'S06H_place', 'S06H_bridges',
+                                                    'S06H_fuse', 'S07_tour'])
+            self.assertEqual([c[0] for c in calls if c[4].get('gpu')], ['S02T_trajectory', 'S05_depth_main', 'S06_surface_main',
+                                                                       'S06H_place', 'S06H_bridges', 'S06H_fuse'])
+            self.assertEqual(calls[4][3][calls[4][3].index('--multiview-neighbors')+1], '8')
+            self.assertEqual(calls[2][2]['matching'],'exhaustive')
+            camera_command=calls[2][3]
             self.assertEqual(camera_command[camera_command.index('--matching')+1],'exhaustive')
             self.assertGreaterEqual(_read(root / 'outputs/test_job/capture.json')['sampling']['max_keyframes'], 1801)
-            self.assertNotIn('--max-windows', calls[2][3])
-            self.assertEqual(calls[2][3][calls[2][3].index('--process-res')+1], '504')
+            self.assertNotIn('--max-windows', calls[3][3])
+            self.assertEqual(calls[3][3][calls[3][3].index('--process-res')+1], '504')
             self.assertEqual(_read(root / 'outputs/test_job/tour-config.json')['coverage'], result['coverage'])
 
-    def test_refinement_invalidates_only_requested_downstream_stages(self):
-        for start, expected in [('S06', ['S06_surface_main', 'S06R_render_main', 'S07_tour']), ('S07', ['S07_tour'])]:
+    def test_refinement_reuses_world_stages(self):
+        for start, expected in [('S06', ['S06_surface_main', 'S06R_render_main', 'S06H_fuse', 'S07_tour']), ('S07', ['S07_tour'])]:
             with self.subTest(start=start), TemporaryDirectory() as tmp:
                 root = Path(tmp).resolve(); job, _ = self.fixture(root)
                 job.update(refinement_start=start, processing=dict(confidence_quantile=.05, viewer_voxel_divisor=650))
                 calls = []
                 def execute(stage, inputs, params, command, **options):
                     calls.append((stage, params))
-                    return root / 'outputs' / {'S06_surface_main': 'surface', 'S06R_render_main': 'render', 'S07_tour': 'tour'}[stage]
+                    return root / 'outputs' / {'S06_surface_main': 'surface', 'S06R_render_main': 'render', 'S07_tour': 'tour',
+                                               **HYBRID_RUNS}[stage]
                 runner = unittest.mock.Mock(); runner.run.side_effect = execute
                 steps.run_server(root, root / 'outputs/test_job', job, runner)
                 self.assertEqual([c[0] for c in calls], expected)
                 self.assertEqual(_read(root / 'outputs/test_job/tour-config.json')['viewer_voxel_divisor'], 650)
+                self.assertTrue(_read(root / 'outputs/test_job/tour-config.json')['viewer_divisor_explicit'])
                 if start == 'S06': self.assertEqual(calls[0][1]['confidence_quantile'], .05)
+
+    def test_no_component_stop_names_the_capture_report(self):
+        from room_reconstruction.pipeline_hybrid import NO_COMPONENT
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();job,mesh=self.fixture(root);mesh.write_bytes(b'tampered')
+            with self.assertRaises(steps.ComponentDataError) as caught:
+                steps.run_server(root,root / 'outputs/test_job',job,unittest.mock.Mock())
+            self.assertTrue(str(caught.exception).startswith(NO_COMPONENT))
+            self.assertIn('Kualitas Rekaman',str(caught.exception))
+
+    def test_tour_has_only_the_world_and_its_limitations(self):
+        from room_reconstruction.hybrid_tour import WORLD_LINES
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();job,_=self.fixture(root);del job['reuse']['tour_run']
+            self.add_world(root,job,'second',['f2','f3','f4'])
+            runner=unittest.mock.Mock();runner.run.return_value=root / 'outputs/tour'
+            result=steps.run_server(root,root / 'outputs/test_job',job,runner)
+            config=_read(root / 'outputs/test_job/tour-config.json')
+            self.assertEqual(config['components'],[result['hybrid']['component']])
+            self.assertIn(WORLD_LINES[0],config['limitations'])
+            self.assertFalse(any('belum disejajarkan' in line for line in config['limitations']))
+            self.assertFalse(config['viewer_divisor_explicit'])
 
     def test_refinement_keeps_upstream_camera_failures_in_bundle(self):
         with TemporaryDirectory() as tmp:
