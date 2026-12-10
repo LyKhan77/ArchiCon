@@ -62,3 +62,22 @@ def world_limitations(fuse_report):
     """Tour limitations of the fused world: the fixed lines, then its path breaks and low-detail ranges."""
     return (WORLD_LINES + break_lines(fuse_report['path']['breaks'])
             + low_detail_lines(fuse_report['low_detail']['ranges']))
+
+
+# Viewer shell inside the built HTML (scripts, styles, fonts, licences): measured 636,197 bytes on the approved tour
+# lantai3-pt1-baseline2/phase3-013/tour-002 (HTML 85,557,061 B; embedded GLB + evidence + top-down 63,373,081 B;
+# tour-data.json 423,422 B), rounded up to 1 MiB.
+VIEWER_BYTES = 1024 ** 2
+
+
+def predicted_html_bytes(embedded_bytes, data_bytes):
+    """HTML size web/build.mjs will produce: embedded files grow by base64 (4/3), plus the tour data and the viewer."""
+    return math.ceil(4 * embedded_bytes / 3) + data_bytes + VIEWER_BYTES
+
+
+def fitted_divisor(divisor, predicted, *, explicit):
+    """Viewer divisor for the predicted HTML size: fill the budget both ways, as the approved tours were made; a
+    divisor a refinement preset set explicitly is kept unless the HTML would exceed the budget."""
+    if explicit and predicted <= BUDGET:
+        return divisor
+    return divisor_for_budget(divisor, predicted)

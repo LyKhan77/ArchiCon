@@ -15,6 +15,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'src'))
+from room_reconstruction.hybrid_tour import fitted_divisor, predicted_html_bytes
 from room_reconstruction.provenance import create_run_dir, sha256_file, write_json
 
 
@@ -56,10 +57,7 @@ def export_limitations(config,components):
             'HTML memakai mesh yang diringankan; geometri asli tetap tersedia dalam GLB penuh.',
             'Arah atas dan bidang lantai diperkirakan; belum survei dimensi atau denah arsitektur.']
     if len(components)>1:
-        if config.get('global_architecture', {}).get('component'):
-            result.append('Arsitektur gabungan hanya memuat world yang lolos alignment kamera. Area lokal tetap tersedia untuk inspeksi; world fallback belum tersambung.')
-        else:
-            result.append('Komponen terpisah belum disejajarkan; posisi dan skalanya tidak boleh digabung.')
+        result.append('Komponen terpisah belum disejajarkan; posisi dan skalanya tidak boleh digabung.')
     if any(c.get('floorplan',{}).get('topdown_file') for c in components):
         result.append('Peta warna: proyeksi atas permukaan di bawah potongan plafon; area tak terekam tetap kosong.')
     if any(c.get('floor_supported') is False for c in components):
@@ -201,26 +199,41 @@ def execute(config,run):
         original_triangles=len(f)
         original_vertices=len(v)
         # Bounded grid reduction for offline HTML; originals remain separately available.
-        voxel=float(np.max(bounds[1]-bounds[0])/viewer_divisor(config))
         triangle=o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(v),o3d.utility.Vector3iVector(f))
         color=np.asarray(mesh.visual.vertex_colors)[:,:3]/255.
         triangle.vertex_colors=o3d.utility.Vector3dVector(color)
-        reduced=triangle.simplify_vertex_clustering(voxel,o3d.geometry.SimplificationContraction.Average)
-        reduced.remove_degenerate_triangles();reduced.remove_duplicated_triangles();reduced.remove_unreferenced_vertices()
-        reduced_mesh=trimesh.Trimesh(vertices=np.asarray(reduced.vertices),faces=np.asarray(reduced.triangles),
-                                    vertex_colors=np.rint(np.asarray(reduced.vertex_colors)*255).astype(np.uint8),process=False)
-        data=double_sided_glb(reduced_mesh.export(file_type='glb'))
+        def reduce(divisor):
+            voxel=float(np.max(bounds[1]-bounds[0])/divisor)
+            reduced=triangle.simplify_vertex_clustering(voxel,o3d.geometry.SimplificationContraction.Average)
+            reduced.remove_degenerate_triangles();reduced.remove_duplicated_triangles();reduced.remove_unreferenced_vertices()
+            reduced_mesh=trimesh.Trimesh(vertices=np.asarray(reduced.vertices),faces=np.asarray(reduced.triangles),
+                                        vertex_colors=np.rint(np.asarray(reduced.vertex_colors)*255).astype(np.uint8),process=False)
+            return reduced,double_sided_glb(reduced_mesh.export(file_type='glb')),voxel
+        # The HTML is built later on the laptop: predict its size from the embedded files and the tour data, then
+        # rescale the divisor once so the tour fills the 100 MB budget (approved tours: 757 -> 1062-1132).
+        # ponytail: one budget per component; new jobs have one fused world, S08 checks the real HTML size.
+        images=sum((run/plan[key]).stat().st_size for key in ('image_file','topdown_file') if plan.get(key))
+        data_bytes=len(json.dumps(dict(cameras=cameras,floorplan=plan)))
+        first=viewer_divisor(config);used=first
+        reduced,data,voxel=reduce(first)
+        predicted=predicted_html_bytes(len(data)+images,data_bytes)
+        fitted=fitted_divisor(first,predicted,explicit=bool(config.get('viewer_divisor_explicit')))
+        if abs(fitted-first)>.01*first:
+            del reduced,data
+            used=fitted;reduced,data,voxel=reduce(used)
+            predicted=predicted_html_bytes(len(data)+images,data_bytes)
         filename=prefix+'-viewer.glb'
         with (run/filename).open('xb') as stream:stream.write(data)
         stats=dict(original_vertices=original_vertices,original_triangles=original_triangles,
                    viewer_vertices=len(reduced.vertices),viewer_triangles=len(reduced.triangles),
-                   viewer_bytes=len(data),clustering_voxel_relative=voxel,
+                   viewer_bytes=len(data),clustering_voxel_relative=voxel,viewer_divisor_first=first,
+                   viewer_divisor_used=used,predicted_html_bytes=predicted,
                    meters_validated=False,wall_candidates=len(plan['segments']),viewpoints=len(cameras))
         components.append(dict(id=prefix,name=c['name'],mesh_file=filename,bounds=bounds.tolist(),floor_y=floor,
                                ceiling_y=float(bounds[1,1]),cameras=cameras,floorplan=plan,stats=stats,meters_per_unit=None,
                                floor_estimation=floor_policy,floor_supported=floor_supported))
         print(prefix,stats,flush=True)
-        del mesh,v,f,triangle,reduced,reduced_mesh,data,sections,color
+        del mesh,v,f,triangle,reduced,data,sections,color
         gc.collect();memory_guard()
     for name,digest in input_hashes.items():
         if sha256_file(ROOT/name)!=digest:raise ValueError('Input changed while exporting: '+name)

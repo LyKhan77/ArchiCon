@@ -51,5 +51,18 @@ class WorldLimitationTests(unittest.TestCase):
                          ['Bagian 52.3–64.1 s tidak terekam cukup jelas: hanya jalur, tanpa geometri.'])
 
 
+
+class ViewerBudgetTests(unittest.TestCase):
+    def test_prediction_counts_base64_growth(self):
+        self.assertEqual(hybrid_tour.predicted_html_bytes(300, 10), 400 + 10 + hybrid_tour.VIEWER_BYTES)
+
+    def test_default_divisor_grows_to_the_budget_like_the_approved_tours(self):
+        light = hybrid_tour.BUDGET // 2
+        self.assertGreater(hybrid_tour.fitted_divisor(757, light, explicit=False), 757)
+
+    def test_explicit_preset_divisor_only_shrinks(self):
+        self.assertEqual(hybrid_tour.fitted_divisor(300, hybrid_tour.BUDGET // 2, explicit=True), 300)
+        self.assertLess(hybrid_tour.fitted_divisor(650, 2 * hybrid_tour.BUDGET, explicit=True), 650)
+
 if __name__ == '__main__':
     unittest.main()
