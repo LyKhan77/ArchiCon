@@ -192,7 +192,7 @@ JSON harus merujuk job, ronde, fingerprint, component ID, timestamp dan path buk
 | Aksi refinement | Stage | Kandidat |
 |---|---|---|
 | `compare_filter_candidates` | S06 | Confidence lebih ketat atau surface lebih kasar; kamera/depth tetap |
-| `adjust_viewer_mesh` | S07 | Viewer lebih detail atau ringan; mesh sumber tetap |
+| `adjust_viewer_mesh` | S07 | Viewer lebih ringan (tour awal sudah sedetail batas 100 MB); mesh sumber tetap |
 
 Satu jenis aksi per ronde; beberapa findings boleh meminta aksi sama. Maksimal 2 ronde × 2 kandidat. Setelah kandidat selesai, pipeline kembali berhenti untuk review manual. Baseline dipertahankan sampai review memilih kandidat. Kedua presetS06 sudah diuji pada smoke nyata; baseline tetap dipilih karena kandidat belum menunjukkan peningkatan material. Ini menguji executor, bukan jaminan preset memperbaiki video lain. Budget habis tidak berarti kualitas lulus.
 

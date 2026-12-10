@@ -82,8 +82,8 @@ def refinement_presets(action):
         return [dict(id='filter_stricter',start_stage='S06',processing=dict(confidence_quantile=.05,sdf_voxels=6)),  # keeps the job's voxel divisor
                 dict(id='surface_coarser',start_stage='S06',processing=dict(confidence_quantile=.02,voxel_divisor=60,sdf_voxels=8))]
     if action=='adjust_viewer_mesh':
-        return [dict(id='viewer_detail',start_stage='S07',processing=dict(viewer_voxel_divisor=650)),
-                dict(id='viewer_light',start_stage='S07',processing=dict(viewer_voxel_divisor=300))]
+        # No finer preset: the baseline tour already fills the 100 MB HTML budget (hybrid_tour.fitted_divisor).
+        return [dict(id='viewer_light',start_stage='S07',processing=dict(viewer_voxel_divisor=300))]
     raise ValueError('Unsupported refinement action')
 
 

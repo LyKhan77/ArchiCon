@@ -46,6 +46,12 @@ class ReviewTests(unittest.TestCase):
         self.assertTrue(all('camera' not in x['processing'] for x in candidates))
         with self.assertRaises(ValueError):refinement_presets('download_new_model')
 
+    def test_viewer_refinement_only_offers_the_light_tour(self):
+        # The baseline tour already fills the 100 MB HTML budget, so a fixed "detail" divisor would be coarser.
+        presets=refinement_presets('adjust_viewer_mesh')
+        self.assertEqual([p['id'] for p in presets],['viewer_light'])
+        self.assertEqual((presets[0]['start_stage'],presets[0]['processing']),('S07',dict(viewer_voxel_divisor=300)))
+
     def test_stricter_filter_keeps_the_job_surface_resolution(self):
         stricter=next(p for p in refinement_presets('compare_filter_candidates') if p['id']=='filter_stricter')
         self.assertNotIn('voxel_divisor',stricter['processing'])
