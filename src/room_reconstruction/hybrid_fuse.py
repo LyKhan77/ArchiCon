@@ -557,10 +557,15 @@ def fuse_world(workspace, config, runs, out, device):
                   stacking_limit=max_distance, baseline_coverage_triangles=baseline,
                   baseline_root_mean_rgb=np.asarray(root_mesh.vertex_colors).mean(0).round(4).tolist(),
                   cameras=dict(total=len(records), **{s: sum(r['source'] == s for r in records) for s in ('placed', 'bridge', 'lingbot')}),
-                  device=device, elapsed_seconds=round(time.monotonic() - started, 1),
-                  peak_rss_gib=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 ** 2, 2))
-    # Review render of the fused mesh, as S06R renders each component.
+                  device=device)
+    # Review render of the fused mesh, as S06R renders each component. The fusion inputs are released first: the
+    # experiment fusion already peaked at 5.2 GiB of the runner's 6 GiB host limit.
+    del samples, voters, viewers, bridges, bridge_samples, kept, kept_samples, kept_views, decisions, meshes, root_mesh
+    import gc
+    gc.collect()
     renderer = TriangleRenderer(np.asarray(owned.vertices), np.asarray(owned.triangles), np.asarray(owned.vertex_colors))
     world_bounds = np.array([np.asarray(owned.vertices).min(0), np.asarray(owned.vertices).max(0)])
     overview_image(renderer, world_bounds, display).save(out / 'overview.png')
+    report.update(elapsed_seconds=round(time.monotonic() - started, 1),
+                  peak_rss_gib=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 ** 2, 2))
     return report

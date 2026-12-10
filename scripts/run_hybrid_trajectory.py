@@ -67,17 +67,31 @@ def execute(run, args):
     torch.manual_seed(0)
     device = torch.device('cuda')
     dtype = torch.bfloat16 if torch.cuda.get_device_capability()[0] >= 8 else torch.float16
+    rss = {}
+
+    def rss_log(phase):
+        """Peak host RSS so far, printed at once: the stage log keeps it even when the runner kills the stage."""
+        rss[phase] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 ** 2, 2)
+        print(f'Peak RSS after {phase}: {rss[phase]} GiB', flush=True)
     model = demo.load_model(argparse.Namespace(**OPTIONS, model_path=path), device)
     model.aggregator = model.aggregator.to(dtype=dtype)
-    free, total = torch.cuda.mem_get_info()
-    overhead = (total - free) - torch.cuda.memory_reserved()
-    torch.cuda.set_per_process_memory_fraction(allocator_fraction(target, overhead, total), 0)
+    rss_log('model')
     # Same preprocessing as the approved runs (demo.load_images in crop mode), on the manifest's frames in order.
     frames = load_and_preprocess_images([str(p) for p in images], mode='crop', image_size=OPTIONS['image_size'],
                                         patch_size=OPTIONS['patch_size'])
+    rss_log('frames')
+    # Measure the CUDA context after a warm-up on the scale frames: kernels and library workspaces load lazily, and
+    # nvidia-smi (the runner's 14 GiB limit) counts them outside the PyTorch allocator.
+    with torch.no_grad(), torch.amp.autocast('cuda', dtype=dtype):
+        model.inference_streaming(frames[:OPTIONS['num_scale_frames']], num_scale_frames=OPTIONS['num_scale_frames'],
+                                  keyframe_interval=FIRST_INTERVAL, output_device=torch.device('cpu'))
+    model.clean_kv_cache(); torch.cuda.synchronize(); torch.cuda.empty_cache()
+    free, total = torch.cuda.mem_get_info()
+    overhead = (total - free) - torch.cuda.memory_reserved()
+    torch.cuda.set_per_process_memory_fraction(allocator_fraction(target, overhead, total), 0)
     report = dict(stage='hybrid_trajectory', audit_run=audit.name, frame_count=len(images), checkpoint=checkpoint,
                   options=OPTIONS, attention='sdpa', dtype=str(dtype), cuda_overhead_gib=round(overhead / 1024 ** 3, 3),
-                  allocator_cap_gib=round(target - overhead / 1024 ** 3, 3), scale='arbitrary (not metric)')
+                  allocator_cap_gib=round(target - overhead / 1024 ** 3, 3), scale='arbitrary (not metric)', rss_gib=rss)
     interval, attempts = FIRST_INTERVAL, []
     while True:
         torch.cuda.empty_cache(); torch.cuda.reset_peak_memory_stats(); start = time.monotonic()
@@ -97,6 +111,7 @@ def execute(run, args):
             interval = next_interval(interval)
     seconds = time.monotonic() - start
     peak = torch.cuda.max_memory_reserved() / 1024 ** 3
+    rss_log('inference')
     for key in ('depth', 'depth_conf', 'world_points', 'world_points_conf'):  # geometry comes from COLMAP + DA3
         predictions.pop(key, None)
     predictions, _ = demo.postprocess(predictions, predictions['images'])
