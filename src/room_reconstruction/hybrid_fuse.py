@@ -329,6 +329,7 @@ def fuse_world(workspace, config, runs, out, device):
     `config`: hybrid-fuse.json; `runs`: directories of 'place', 'bridges', 'trajectory', 'audit' and 'depth:<cid>',
     'surface:<cid>' for every component in the config. Writes world.glb, undistorted/cameras.json,
     render-manifest.json, component.json and overview.png."""
+    import gc
     import time
     import resource
     import open3d as o3d
@@ -343,6 +344,10 @@ def fuse_world(workspace, config, runs, out, device):
     from room_reconstruction.surface_stacking import floater_fraction, stacking_fraction
     started = time.monotonic()
     workspace, out = Path(workspace), Path(out)
+
+    def rss_log(phase):
+        """Peak host RSS so far; the stage log keeps it even when the runner kills the stage."""
+        print(f'Peak RSS after {phase}: {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 ** 2:.2f} GiB', flush=True)
     components = {row['id']: row for row in config['components']}
     depth_runs = {cid: Path(runs['depth:' + cid]) for cid in components}
     surface_runs = {cid: Path(runs['surface:' + cid]) for cid in components}
@@ -379,7 +384,7 @@ def fuse_world(workspace, config, runs, out, device):
                   and plan['rows'][f].get('sharpness', detail) < LOW_DETAIL_FRACTION * detail}
     for fid in bridge_order({f: plan['times'][f] for f in artifacts}, times):
         with np.load(bridge_dir / artifacts[fid]['file']) as z:
-            bridge = dict(depth=z['depth'], conf=z['conf'], processed_rgb=z['processed_rgb'], K=z['K'], w2c=full(z['w2c']))
+            bridge = dict(depth=z['depth'], processed_rgb=z['processed_rgb'], K=z['K'], w2c=full(z['w2c']))
         near = bridge_model_rows(times, frames.ids, frames.components, root, plan['times'][fid], neighbours)
         loaded = {k: frames.load(k) for k in near}
         def cloud(keys):
@@ -412,6 +417,7 @@ def fuse_world(workspace, config, runs, out, device):
             bridge['w2c'] = np.linalg.inv(carry_from_trusted(plan['times'][fid], plan['lingbot'][fid], trusted,
                                                              plan['lingbot'], plan['scale']))
     bridge_rows.sort(key=lambda row: plan['times'][row['frame_id']])
+    rss_log('bridges')
     # Global free space: drop samples that more other views see through than see (walkway floaters).
     voters = []
     for k in range(len(frames)):
@@ -427,7 +433,8 @@ def fuse_world(workspace, config, runs, out, device):
         world = world_points(bridge['depth'], bridge['K'], bridge['w2c'], probe)
         towards = np.linalg.inv(full(bridge['w2c']))[:3, 3] - world
         bridge_samples[fid] = (keep, (v, u), world, towards / np.linalg.norm(towards, axis=1, keepdims=True))
-        voters.append(dict(K=bridge['K'], w2c=bridge['w2c'], depth=np.where(keep, bridge['depth'], np.nan)))
+        bridge['depth'] = np.where(keep, bridge['depth'], np.nan).astype(np.float32)  # one array: voter and TSDF input
+        voters.append(dict(K=bridge['K'], w2c=bridge['w2c'], depth=bridge['depth']))
     # A fixed sdf_trunc band (phase3-006): floaters 2.8%, visible no-hit holes 0.5% per camera. A band growing with
     # depth (3 x revisit error, phase3-007) kept 24% floaters; the walkway layers sit within that band of other views.
     relative = 0.0
@@ -444,6 +451,7 @@ def fuse_world(workspace, config, runs, out, device):
         bridge_through[fid] = seen_through(f, sup)
     owned_report['freespace'] = dict(margin=tsdf['sdf_trunc'], relative=relative, dropped_fraction=round(float(through.mean()), 4),
                                      bridge_dropped={fid: round(float(t.mean()), 4) for fid, t in bridge_through.items()})
+    rss_log('ownership')
     masked = {}
     def owned_frames():
         masked.clear()  # a retry with larger voxels counts again
@@ -475,7 +483,15 @@ def fuse_world(workspace, config, runs, out, device):
     meshes = {}
     # Only the voxels grow for a world too large for Open3D; sdf_trunc, which ownership and free space used, stays.
     meshes['owned'], tsdf['voxel_length'] = fused_mesh(owned_frames)
+    rss_log('owned mesh')
+    # From here on only the placed frames' depth and the bridges' poses are needed; hundreds of bridges held ~3 GiB
+    # through the mesh checks and put a 654-frame video over the runner's 6 GiB host limit.
+    bridge_poses = {fid: np.linalg.inv(bridge['w2c']) for fid, (_, bridge) in bridges.items()}
+    voters = voters[:len(frames)]
+    del samples, bridges, bridge_samples, kept, kept_samples, kept_views, decisions
+    gc.collect()
     meshes['control'] = fused_mesh(control_frames)[0]
+    rss_log('control mesh')
     cameras = []
     for k in range(len(frames)):
         with np.load(frames.files[(frames.components[k], frames.ids[k])]) as z:
@@ -496,6 +512,8 @@ def fuse_world(workspace, config, runs, out, device):
     up = -np.mean([camera['c2w'][:3, 1] for camera in cameras], 0); up /= np.linalg.norm(up)
     mesh_report['owned']['holes'] = hole_metrics(meshes['owned'], meshes['control'], tsdf['voxel_length'],
                                                  tsdf['sdf_trunc'], up)
+    del meshes['control']
+    rss_log('mesh checks')
     # Tour component: GLB in the root viewer axes, root-world cameras, render manifest.
     display = np.asarray(json.loads((workspace / components[root]['render_manifest']).read_text())['world_to_viewer'], float)
     owned = meshes['owned']
@@ -509,8 +527,7 @@ def fuse_world(workspace, config, runs, out, device):
     for fid, L in plan['lingbot'].items():
         pose = np.eye(4); pose[:3, :3] = unit @ L[:3, :3]; pose[:3, 3] = to_root[:3, :3] @ L[:3, 3] + to_root[:3, 3]
         lingbot[fid] = pose
-    for fid, (_, bridge) in bridges.items():
-        lingbot[fid] = np.linalg.inv(bridge['w2c'])
+    lingbot.update(bridge_poses)
     tables = {}
     placed = []
     for k in range(len(frames)):
@@ -520,7 +537,7 @@ def fuse_world(workspace, config, runs, out, device):
             tables[cid] = {r['frame_id']: r for r in meta['frames']}
         placed.append(dict(tables[cid][frames.ids[k]], component=cid, c2w=np.linalg.inv(full(frames.w2c[k]))))
     root_table = next(iter(tables[root].values()))
-    records = all_cameras(lingbot, placed, root, root_table['K'], root_table['image_size'], plan['times'], set(bridges))
+    records = all_cameras(lingbot, placed, root, root_table['K'], root_table['image_size'], plan['times'], set(bridge_poses))
     # One traversal: steps beyond the job's own camera motion are reported and named in the tour, not hidden (user
     # decision 2026-12-04: flag and deliver; where the LingBot path itself jumps there is nothing to correct it with).
     pose_only_low_detail = {row['frame_id'] for row in bridge_rows if row['verdict'] == 'low_detail'}
@@ -564,10 +581,9 @@ def fuse_world(workspace, config, runs, out, device):
                   baseline_root_mean_rgb=np.asarray(root_mesh.vertex_colors).mean(0).round(4).tolist(),
                   cameras=dict(total=len(records), **{s: sum(r['source'] == s for r in records) for s in ('placed', 'bridge', 'lingbot')}),
                   device=device)
-    # Review render of the fused mesh, as S06R renders each component. The fusion inputs are released first: the
-    # experiment fusion already peaked at 5.2 GiB of the runner's 6 GiB host limit.
-    del samples, voters, viewers, bridges, bridge_samples, kept, kept_samples, kept_views, decisions, meshes, root_mesh
-    import gc
+    rss_log('world.glb')
+    # Review render of the fused mesh, as S06R renders each component, with the fusion inputs released first.
+    del voters, viewers, meshes, root_mesh
     gc.collect()
     renderer = TriangleRenderer(np.asarray(owned.vertices), np.asarray(owned.triangles), np.asarray(owned.vertex_colors))
     world_bounds = np.array([np.asarray(owned.vertices).min(0), np.asarray(owned.vertices).max(0)])
