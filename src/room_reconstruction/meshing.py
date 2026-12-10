@@ -40,15 +40,37 @@ def unit_colors(colors):
     return np.clip(np.asarray(colors,float),0.0,1.0)
 
 
-def integrate_mesh_gpu(frames, voxel_length, sdf_trunc, depth_trunc, device='CUDA:0', block_resolution=8, block_count=40000):
-    """Same masked RGB-D TSDF as integrate_mesh on an Open3D VoxelBlockGrid (GPU); the hash map grows as needed.
+# Open3D 0.19 extracts a mesh from at most 2^18 TSDF blocks; above that it reads out of bounds and kills the process
+# (measured on the RTX 5080, 2026-12-10: 261,160 blocks work, 263,311 do not).
+MAX_BLOCKS=2**18
+
+
+class TSDFTooLarge(RuntimeError):
+    """The scene needs more TSDF blocks at this voxel length than Open3D can extract."""
+
+
+def fitted_voxel_mesh(integrate, voxel_length):
+    """(mesh, voxel length used): `integrate(voxel_length)`, with voxels a quarter larger until the mesh fits."""
+    while True:
+        try:return integrate(voxel_length),voxel_length
+        except TSDFTooLarge:voxel_length*=1.25
+
+
+def integrate_mesh_gpu(frames, voxel_length, sdf_trunc, depth_trunc, device='CUDA:0', block_resolution=8, block_count=None,
+                       max_blocks=MAX_BLOCKS):
+    """Same masked RGB-D TSDF as integrate_mesh on an Open3D VoxelBlockGrid (GPU). Raises TSDFTooLarge above `max_blocks`.
+
+    The GPU grid is allocated at its full size (3.4 GiB): growing it holds the old grid, the new one and a copy of the
+    blocks at once, which ran a mesh that needs 6 GiB out of memory on a 16 GiB GPU.
 
     weight_threshold=1 keeps every observed voxel, matching the CPU ScalableTSDFVolume extraction.
     """
     if not np.isfinite([voxel_length,sdf_trunc]).all() or voxel_length<=0 or sdf_trunc<=voxel_length:
         raise ValueError('TSDF truncation must exceed positive voxel length')
     import open3d as o
-    dev=o.core.Device(device)
+    dev=o.core.Device(device);gpu=device.startswith('CUDA')
+    if gpu:o.core.cuda.release_cache()
+    if block_count is None:block_count=MAX_BLOCKS*5//4 if gpu else 40000
     grid=o.t.geometry.VoxelBlockGrid(attr_names=('tsdf','weight','color'),attr_dtypes=(o.core.float32,)*3,
         attr_channels=((1),(1),(3)),voxel_size=voxel_length,block_resolution=block_resolution,block_count=block_count,device=dev)
     multiplier=float(sdf_trunc/voxel_length)
@@ -64,6 +86,7 @@ def integrate_mesh_gpu(frames, voxel_length, sdf_trunc, depth_trunc, device='CUD
             if 'No block is touched' not in str(exc):raise
             continue
         grid.integrate(blocks,depth_image,color_image,intrinsic,intrinsic,extrinsic,1.0,float(depth_trunc),multiplier)
+        if grid.hashmap().size()>max_blocks:raise TSDFTooLarge(f'More than {max_blocks} TSDF blocks at voxel length {voxel_length:.4g}')
     mesh=grid.extract_triangle_mesh(weight_threshold=1.0).to_legacy()
     mesh.vertex_colors=o.utility.Vector3dVector(unit_colors(np.asarray(mesh.vertex_colors)))
     mesh.remove_degenerate_triangles();mesh.remove_duplicated_triangles();mesh.remove_unreferenced_vertices()

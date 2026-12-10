@@ -145,7 +145,7 @@ def execute(root,run,args):
     resources=cpu_guard(run);check_rss()
     import numpy as np
     from room_reconstruction.full_surface import prepare_inputs,scene_parameters,UNITS
-    from room_reconstruction.meshing import integrate_mesh,integrate_mesh_gpu
+    from room_reconstruction.meshing import fitted_voxel_mesh,integrate_mesh,integrate_mesh_gpu
     cuda=False
     if requested!='cpu':
         try:
@@ -210,12 +210,14 @@ def execute(root,run,args):
         if name=='strict' and args.skip_strict:
             meshes[name]=dict(status='skipped_by_request');continue
         print(f'Integrating {name}: {len(inputs["frames"])} production frames in fixed component world',flush=True)
-        frames=iter_filtered(inputs,run,filter_report,mask_key)
-        mesh=(integrate_mesh_gpu(frames,**settings) if device=='cuda' else integrate_mesh(frames,**settings));rss_log(f'after {name} integration')
+        integrate=integrate_mesh_gpu if device=='cuda' else integrate_mesh
+        # Voxels grow only when the GPU grid is too large for Open3D; the strict surface then uses the same ones.
+        mesh,settings['voxel_length']=fitted_voxel_mesh(lambda v:integrate(iter_filtered(inputs,run,filter_report,mask_key),
+            **dict(settings,voxel_length=v)),settings['voxel_length']);rss_log(f'after {name} integration')
         if name=='strict' and (not len(mesh.vertices) or not len(mesh.triangles)):
             meshes[name]=dict(status='empty',vertex_count=len(mesh.vertices),triangle_count=len(mesh.triangles))
         else:
-            meshes[name]=dict(status='mesh_passed',**export_mesh(mesh,run,name));rss_log(f'after {name} export')
+            meshes[name]=dict(status='mesh_passed',voxel_length=settings['voxel_length'],**export_mesh(mesh,run,name));rss_log(f'after {name} export')
             if not any(row['file'].endswith('.glb') for row in meshes[name]['artifacts']):
                 raise ValueError(f'{name} GLB export required')
         del mesh;gc.collect()

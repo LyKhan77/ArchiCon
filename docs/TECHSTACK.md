@@ -93,6 +93,7 @@ Server yang telah diaudit memiliki dua RTX 5080; pipeline hanya memakai satu UUI
 | Process tree host RSS | Target maksimum 6 GiB |
 | Memori proses GPU | Target maksimum 14 GiB |
 | PyTorch allocator | Cap sekitar 12 GiB |
+| Grid TSDF GPU | Maksimum 262.144 blok (batas ekstraksi mesh Open3D 0.19); di atas itu voxel dibesarkan 25% lalu diulang. Grid dialokasikan penuh 3,4 GiB |
 | LingBot-Map (S02T) | Allocator dibatasi ke 14 GiB dikurangi konteks CUDA yang diukur setelah model dibuat, jadi batas runner nvidia-smi 14 GiB dan RSS 6 GiB tetap. Depth head dimatikan (pose identik) dan worker `torch.compile` tidak dinyalakan, jadi RAM pohon proses sekitar 3,6 GiB untuk 381 frame. Saat OOM, keyframe interval naik 8 → 16; di atas itu job berhenti dengan alasan "video terlalu panjang". KV window tetap 64 karena window lebih kecil menurunkan kecocokan sambungan dari 73% ke 7–35%. Placement ditolak bila kecocokan sambungan < 50% kecocokan frame berurutan |
 | CPU / workers | 4 thread / 2 workers |
 

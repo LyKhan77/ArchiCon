@@ -338,7 +338,7 @@ def fuse_world(workspace, config, runs, out, device):
     from room_reconstruction.freespace import seen_through, visibility_votes
     from room_reconstruction.hybrid_bridges import lingbot_c2w, plan_bridges
     from room_reconstruction.mesh_audit import TriangleRenderer, double_sided_glb, overview_image
-    from room_reconstruction.meshing import integrate_mesh_gpu
+    from room_reconstruction.meshing import fitted_voxel_mesh, integrate_mesh_gpu
     from room_reconstruction.ownership import masked_by
     from room_reconstruction.surface_stacking import floater_fraction, stacking_fraction
     started = time.monotonic()
@@ -446,6 +446,7 @@ def fuse_world(workspace, config, runs, out, device):
                                      bridge_dropped={fid: round(float(t.mean()), 4) for fid, t in bridge_through.items()})
     masked = {}
     def owned_frames():
+        masked.clear()  # a retry with larger voxels counts again
         for k in range(len(frames)):
             frame = frames.load(k)
             keep = frame['coverage'] & np.isfinite(frame['depth']) & (frame['depth'] > 0)
@@ -468,8 +469,13 @@ def fuse_world(workspace, config, runs, out, device):
         for k in range(len(frames)):
             frame = frames.load(k)
             yield frame, frame['coverage']
-    meshes = dict(owned=integrate_mesh_gpu(owned_frames(), device=device, **tsdf),
-                  control=integrate_mesh_gpu(control_frames(), device=device, **tsdf))
+    def fused_mesh(source):
+        return fitted_voxel_mesh(lambda v: integrate_mesh_gpu(source(), device=device, **dict(tsdf, voxel_length=v)),
+                                 tsdf['voxel_length'])
+    meshes = {}
+    # Only the voxels grow for a world too large for Open3D; sdf_trunc, which ownership and free space used, stays.
+    meshes['owned'], tsdf['voxel_length'] = fused_mesh(owned_frames)
+    meshes['control'] = fused_mesh(control_frames)[0]
     cameras = []
     for k in range(len(frames)):
         with np.load(frames.files[(frames.components[k], frames.ids[k])]) as z:
@@ -543,7 +549,7 @@ def fuse_world(workspace, config, runs, out, device):
     # Share of fused depth pixels that come from unverified bridges: the TSDF keeps no per-triangle provenance.
     unverified_pixels = sum(r.get('integrated_pixels', 0) for r in bridge_rows if r['verdict'] == 'unverified')
     integrated_pixels = sum(v[0] - v[1] for v in masked.values()) + sum(r.get('integrated_pixels', 0) for r in bridge_rows)
-    report = dict(stage='hybrid_fusion', root=root, inputs=inputs, tsdf=tsdf, gap1_median_abs_rel=gap1_error,
+    report = dict(stage='hybrid_fusion', root=root, inputs=inputs, tsdf=dict(tsdf, root_voxel_length=parameters['voxel_length']), gap1_median_abs_rel=gap1_error,
                   ownership=dict(owned_report, masked_pixels_per_segment={str(k): dict(kept_candidates=v[0], masked=v[1],
                                                                                         fraction=round(v[1] / max(v[0], 1), 4))
                                                                           for k, v in sorted(masked.items())}),
