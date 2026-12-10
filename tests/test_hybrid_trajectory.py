@@ -2,6 +2,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+import numpy as np
+
 from room_reconstruction import hybrid_trajectory
 
 
@@ -47,6 +49,24 @@ class ImageTests(unittest.TestCase):
         for names in (['f1.jpg'], ['f1.jpg', 'f1.jpg'], ['f2.jpg', 'f1.jpg']):
             with self.assertRaises(ValueError):
                 hybrid_trajectory.check_prediction_names(names, images)
+
+
+class FrameLoadingTests(unittest.TestCase):
+    def test_frames_load_in_small_batches_in_order(self):
+        batches = []
+        def load(paths):
+            batches.append(len(paths))
+            return np.stack([np.full((3, 2, 2), float(p), np.float32) for p in paths])
+        frames = hybrid_trajectory.load_frames([str(k) for k in range(40)], load, np.empty)
+        self.assertEqual(batches, [16, 16, 8])  # the vendor loader holds ~3x its batch in host RAM
+        np.testing.assert_array_equal(frames[:, 0, 0, 0], np.arange(40))
+
+    def test_frames_of_different_sizes_are_refused(self):
+        sizes = iter([4, 6])
+        def load(paths):
+            return np.zeros((len(paths), 3, next(sizes), 4))
+        with self.assertRaisesRegex(ValueError, 'size'):
+            hybrid_trajectory.load_frames([str(k) for k in range(20)], load, np.empty)
 
 
 if __name__ == '__main__':

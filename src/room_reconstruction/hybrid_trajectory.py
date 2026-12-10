@@ -47,6 +47,24 @@ def trajectory_images(audit_dir, manifest):
     return images
 
 
+BATCH = 16  # the vendor loader's own thread count
+
+
+def load_frames(paths, load, empty):
+    """All preprocessed frames in one tensor, loaded BATCH at a time: `load(paths)` returns a batch, `empty(shape)` an
+    array. The vendor loader keeps every uncropped frame alive until it stacks them, about 3x the final tensor; at once
+    that put a 654-frame video over the runner's 6 GiB host limit."""
+    frames = None
+    for start in range(0, len(paths), BATCH):
+        part = load(paths[start:start + BATCH])
+        if frames is None:
+            frames = empty((len(paths), *part.shape[1:]))
+        if tuple(part.shape[1:]) != tuple(frames.shape[1:]):  # the vendor would pad; one video has one size
+            raise ValueError('Audited frames differ in size')
+        frames[start:start + len(part)] = part
+    return frames
+
+
 def check_prediction_names(names, images):
     if [str(n) for n in names] != [p.name for p in images]:
         raise ValueError('LingBot predictions do not match the audited frames')

@@ -20,8 +20,8 @@ sys.path.insert(0, str(ROOT / 'src'))
 os.environ['TORCHINDUCTOR_COMPILE_THREADS'] = '1'
 
 from room_reconstruction.hybrid_trajectory import (FIRST_INTERVAL, MAX_INTERVAL, STOP_TOO_LONG,  # noqa: E402
-                                                   allocator_fraction, check_prediction_names, next_interval,
-                                                   trajectory_images)
+                                                   allocator_fraction, check_prediction_names, load_frames,
+                                                   next_interval, trajectory_images)
 from room_reconstruction.pipeline_layout import resolve_run_dir  # noqa: E402
 from room_reconstruction.provenance import create_run_dir, load_yaml, write_json  # noqa: E402
 
@@ -83,8 +83,8 @@ def execute(run, args):
     model.depth_head = None
     rss_log('model')
     # Same preprocessing as the approved runs (demo.load_images in crop mode), on the manifest's frames in order.
-    frames = load_and_preprocess_images([str(p) for p in images], mode='crop', image_size=OPTIONS['image_size'],
-                                        patch_size=OPTIONS['patch_size'])
+    frames = load_frames([str(p) for p in images], lambda batch: load_and_preprocess_images(
+        batch, mode='crop', image_size=OPTIONS['image_size'], patch_size=OPTIONS['patch_size']), torch.empty)
     rss_log('frames')
     # Measure the CUDA context after a warm-up on the scale frames: kernels and library workspaces load lazily, and
     # nvidia-smi (the runner's 14 GiB limit) counts them outside the PyTorch allocator.
