@@ -12,7 +12,7 @@ PRIMARY_SHARE = 0.25
 RERECORD_MIN_SECONDS = 1.0
 MAX_SEGMENTS = 40
 # Low detail: sharpness below half the median of the frames the camera stage registered in the same video
-# (lantai3_part2: unregistered stretches 0.39x, registered frames 1x). Shared with scaffold_fuse.
+# (lantai3_part2: unregistered stretches 0.39x, registered frames 1x). Shared with hybrid_fuse.
 LOW_DETAIL_FRACTION = 0.5
 REASONS = ("blur", "dark", "bright", "fast")
 

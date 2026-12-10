@@ -1,29 +1,38 @@
-#!/usr/bin/env python3
-"""LingBot scaffold Phase 2: place camera groups with LingBot, refine visit segments, measure revisits.
+"""Hybrid placement: COLMAP camera groups placed on the LingBot-Map v1 path, then refined (S06H_place).
 
-Components that share validated cameras (the job's own shared-camera alignment) are one rigid group, placed once.
-
-Reads the job's S05 depth runs (never writes into them) and LingBot V1 predictions. Writes
-outputs/experiments/lingbot-scaffold/JOB/phase2-NNN/{report.json,poses.npz}. Run on the server with
-.venv-geometry/bin/python; takes the machine profile's GPU lock and uses only that GPU UUID.
+Components that share validated cameras are one rigid group, placed once. Visit segments are refined with ICP
+junction/loop edges and a pose graph; a run-level junction gate demotes the worst group until the placement is
+consistent. Moved from the exp/lingbot-scaffold Phase 2 experiment (6d1ea7c).
 """
-import argparse
-import hashlib
 import json
-import os
 from pathlib import Path
-import resource
-import sys
-import time
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'src')); sys.path.insert(0, str(ROOT / 'scripts'))
+from room_reconstruction.depth_consistency import find_revisits, pair_agreement, sequence_agreement
+from room_reconstruction.scaffold import camera_groups, place_components, split_segments, transform_frame
 
-from room_reconstruction.depth_consistency import find_revisits, pair_agreement, sequence_agreement  # noqa: E402
-from room_reconstruction.scaffold import camera_groups, place_components, split_segments, transform_frame  # noqa: E402
-from scaffold_scale_experiment import load_depth_run, revisit_summary  # noqa: E402
+
+def load_depth_run(run_dir):
+    run_dir = Path(run_dir)
+    rows = sorted(json.loads((run_dir / 'report.json').read_text())['artifacts'],
+                  key=lambda row: (row['timestamp_seconds'], row['frame_id']))
+    frames = [np.load(run_dir / row['file']) for row in rows]
+    return dict(frame_ids=[row['frame_id'] for row in rows],
+                times=np.array([row['timestamp_seconds'] for row in rows], float),
+                depth=np.stack([np.asarray(f['depth'], float) for f in frames]),
+                K=np.stack([np.asarray(f['K'], float) for f in frames]),
+                w2c=np.stack([np.asarray(f['w2c'], float)[:3] for f in frames]))
+
+
+def revisit_summary(depth, K, w2c, pairs):
+    rows = [pair_agreement(depth[i], depth[j], K[i], K[j], w2c[i], w2c[j]) for i, j in pairs]
+    rows = [row for row in rows if row['within_5pct'] is not None]
+    if not rows:
+        return dict(pairs=0, within_5pct=None, median_abs_rel=None)
+    return dict(pairs=len(rows), within_5pct=float(np.median([r['within_5pct'] for r in rows])),
+                median_abs_rel=float(np.median([r['median_abs_rel'] for r in rows])))
+
 
 JUNCTION_FRACTION = .5  # where components meet, depth agrees at least half as often as between consecutive frames
 
@@ -71,11 +80,10 @@ def centre(w2c):
     return -E[:, :3].T @ E[:, 3]
 
 
-def lingbot_centres(predictions, manifest):
+def lingbot_centres(predictions, manifest_rows):
+    """{frame_id: LingBot camera centre}; predictions are named by the audited image file name."""
     data = np.load(predictions, allow_pickle=True)
-    rows = json.loads(Path(manifest).read_text())
-    rows = rows['frames'] if isinstance(rows, dict) else rows
-    names = {Path(row['image_path']).name: row['frame_id'] for row in rows if row.get('image_path')}
+    names = {Path(row['image_path']).name: row['frame_id'] for row in manifest_rows if row.get('image_path')}
     return {names[str(name)]: centre(E) for name, E in zip(data['names'], data['extrinsic_w2c'])}
 
 
@@ -86,15 +94,9 @@ def measure(depth, K, w2c, pairs, labels):
                 junction=revisit_summary(depth, K, w2c, junction_pairs(labels)))
 
 
-def load_components(job_directory):
-    from room_reconstruction.pipeline_layout import resolve_run_dir
-    stages = json.loads((job_directory / 'stages.json').read_text())
-    runs = {}
-    for name in sorted(stages):
-        passed = [row for row in stages[name] if row['status'] == 'passed']
-        if name.startswith('S05_depth_') and passed:
-            runs[name[len('S05_depth_'):]] = passed[-1]['run_id']
-    return {cid: (run_id, load_depth_run(resolve_run_dir(ROOT, run_id))) for cid, run_id in runs.items()}
+def load_components(depth_runs):
+    """{cid: (run id, depth data)} from each component's S05 depth run directory."""
+    return {cid: (Path(run).name, load_depth_run(run)) for cid, run in depth_runs.items()}
 
 
 def to_grid(depth, K, shape):
@@ -353,115 +355,3 @@ def refine(frames, pairs, segments, root, device):
                          odometry_rmse_median=float(np.median([r['inlier_rmse'] for r in reference])) if reference else None,
                          junction_edges=stats(junctions), loop_edges=stats(loops), segments_moved=len(moved),
                          correction_shift_max=max(shift), correction_shift_median=float(np.median(shift)))
-
-
-def next_run_dir(base):
-    base.mkdir(parents=True, exist_ok=True)
-    numbers = [int(p.name.split('-')[1]) for p in base.glob('phase2-[0-9][0-9][0-9]')]
-    run = base / f'phase2-{max(numbers, default=0) + 1:03d}'
-    run.mkdir(exist_ok=False)
-    return run
-
-
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--job', required=True)
-    parser.add_argument('--predictions', required=True, type=Path)
-    parser.add_argument('--manifest', required=True, type=Path)
-    args = parser.parse_args(argv)
-    started = time.monotonic()
-    from room_reconstruction.resources import start_host_memory_watchdog
-    start_host_memory_watchdog()  # outside the pipeline runner: same host RAM guard
-    from room_reconstruction.pipeline_layout import job_dir
-    from room_reconstruction.pipeline_state import FileLock
-    from room_reconstruction.provenance import load_yaml
-    directory = job_dir(ROOT, args.job)
-    job = json.loads((directory / 'job.json').read_text())
-    uuid = str(load_yaml(ROOT / job['machine_config']).get('compute', {}).get('gpu_selector', ''))
-    if not uuid.startswith('GPU-'):
-        raise ValueError('Machine profile needs an explicit GPU UUID selector')
-    os.environ['CUDA_VISIBLE_DEVICES'] = uuid  # before Open3D loads
-    predictions, manifest = ROOT / args.predictions, ROOT / args.manifest
-    components = load_components(directory)
-    lingbot = lingbot_centres(predictions, manifest)
-    groups = shared_camera_groups(components)  # components sharing validated cameras are placed as one body
-
-    def run(include, overrides=None, exclude=()):
-        placed, frames = place(components, lingbot, groups, include, overrides, exclude)
-        depth, K, w2c, labels = frames['depth'], frames['K'], frames['w2c'], frames['labels']
-        valid = np.where(np.isfinite(depth) & (depth > 0), depth, np.nan)
-        median_depth = np.nanmedian(valid.reshape(len(depth), -1), axis=1)
-        pairs = find_revisits(K, w2c, median_depth)
-        before = measure(depth, K, w2c, pairs, labels)
-        segments = split_segments(np.stack([centre(E) for E in w2c]), labels, median_depth)
-        refined, edges = w2c, edges_without_revisits(placed, frames)
-        if pairs:  # revisits set the ICP distance
-            with FileLock(ROOT / 'outputs/.locks' / f'{uuid}.lock'):
-                import open3d as o3d
-                device = 'CUDA:0' if o3d.core.cuda.is_available() else 'CPU:0'
-                refined, edges = refine(frames, pairs, segments, placed['root'], device)
-                edges['device'] = device
-        return placed, frames, pairs, before, segments, refined, edges
-
-    # Second chance: residual-rejected components join the refinement; those whose junctions do not reach the
-    # accepted components' junction agreement are dropped and the run is repeated without them.
-    initial = place_components(lingbot, {cid: {f: centre(E) for f, E in zip(d['frame_ids'], d['w2c'])}
-                                          for cid, (_, d) in components.items()}, groups)
-    candidates = sorted({initial['group'][cid] for cid in initial['candidates']})
-    overrides, registration = {}, {}
-    if candidates:  # LingBot misplaces a rejected component by more than ICP reaches: register it globally first
-        with FileLock(ROOT / 'outputs/.locks' / f'{uuid}.lock'):
-            import open3d as o3d
-            overrides, registration = global_placement(components, lingbot, groups, candidates,
-                                                       'CUDA:0' if o3d.core.cuda.is_available() else 'CPU:0')
-    placed, frames, pairs, before, segments, refined, edges = run(candidates, overrides)
-    verdicts = candidate_verdicts(frames, refined, frames['labels'], candidates) if candidates else {}
-    for cid in verdicts:
-        verdicts[cid]['global'] = registration.get(cid)
-    passed = [c for c in candidates if verdicts[c]['accepted']]
-    if passed != candidates:
-        placed, frames, pairs, before, segments, refined, edges = run(passed, overrides)
-    # Continuity: a group the camera would have to jump to stays separate, and the rest is refined again without it.
-    broken = []
-    while found := discontinuous_groups(frames['times'], [centre(E) for E in frames['w2c']], [centre(E) for E in refined],
-                                        frames['labels'], placed['root']):
-        broken += found
-        placed, frames, pairs, before, segments, refined, edges = run(passed, overrides, broken)
-    labels = frames['labels']
-    after = measure(frames['depth'], frames['K'], refined, pairs, labels)
-    # Never separate: when the run-level gate fails, the group whose junctions agree least becomes bridges (its frames
-    # are carried by the LingBot path) and placement reruns. The root alone has no junctions, so this ends in one world.
-    demoted = []
-    while not placement_consistent(after) and (worst := worst_junction_group(frames, refined, labels, placed['root'])):
-        demoted.append(worst)
-        placed, frames, pairs, before, segments, refined, edges = run(passed, overrides, broken + demoted)
-        labels = frames['labels']
-        after = measure(frames['depth'], frames['K'], refined, pairs, labels)
-    accepted = [c for c in placed['accepted'] + [c for c in placed['candidates'] if placed['group'][c] in passed]
-                if placed['group'][c] not in broken + demoted]
-    rejected = {c: r for c, r in placed['rejected'].items() if placed['group'][c] not in passed}
-    rejected.update({c: 'discontinuous' for c, g in placed['group'].items() if g in broken})
-    rejected.update({c: 'junction' for c, g in placed['group'].items() if g in demoted})
-    total = sum(len(d['frame_ids']) for _, d in components.values())
-    report = dict(job=args.job, depth_runs={cid: run_id for cid, (run_id, _) in components.items()},
-                  predictions=str(args.predictions), predictions_sha256=hashlib.sha256(predictions.read_bytes()).hexdigest(),
-                  manifest=str(args.manifest),
-                  placement=dict(root=placed['root'], accepted=accepted, rejected=rejected, groups=placed['group'], fit=placed['fit'],
-                                 second_chance=verdicts),
-                  frames_placed=len(frames['frame_ids']), frames_total=total, revisit_pairs=len(pairs),
-                  cross_component_pairs=sum(labels[i] != labels[j] for i, j in pairs),
-                  edges=edges, before=before, after=after, placement_consistent=placement_consistent(after),
-                  continuity_speed=max_group_speed(frames['times'], [centre(E) for E in frames['w2c']], labels), elapsed_seconds=round(time.monotonic() - started, 1),
-                  peak_rss_gib=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 ** 2, 2))
-    out = next_run_dir(ROOT / 'outputs/experiments/lingbot-scaffold' / args.job)
-    (out / 'report.json').write_text(json.dumps(report, indent=1, default=float))
-    if not report['placement_consistent']:  # report kept as evidence; no poses, so no later stage can use them
-        raise SystemExit(f'Placement inconsistent: junction agreement {after["junction"]["within_5pct"]:.1%} '
-                         f'below {JUNCTION_FRACTION:.0%} of consecutive frames ({after["sequence"]["gap1"]["within_5pct"]:.1%}); see {out.relative_to(ROOT)}')
-    np.savez(out / 'poses.npz', frame_ids=np.array(frames['frame_ids']), w2c_refined=refined, depth_scale=frames['scale'],
-             component=frames['component'], segment=segments)
-    print(out.relative_to(ROOT))
-
-
-if __name__ == '__main__':
-    main()

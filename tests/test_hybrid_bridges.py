@@ -1,15 +1,8 @@
-import importlib.util
-from pathlib import Path
 import unittest
 
 import numpy as np
 
-
-def load_script():
-    spec = importlib.util.spec_from_file_location(
-        'scaffold_bridge_depth', Path(__file__).resolve().parents[1] / 'scripts/scaffold_bridge_depth.py')
-    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
-    return module
+from room_reconstruction import hybrid_bridges
 
 
 def pose(angle, centre):
@@ -28,13 +21,13 @@ class BridgeHelperTests(unittest.TestCase):
             L = np.eye(4); L[:3, :3] = R @ P[:3, :3]; L[:3, 3] = s * R @ P[:3, 3] + t
             return L
         anchor, bridge = np.eye(4), pose(20, (.4, -.1, .8))
-        result = load_script().bridge_pose(to_lingbot(bridge), to_lingbot(anchor), anchor, 1 / s)
+        result = hybrid_bridges.bridge_pose(to_lingbot(bridge), to_lingbot(anchor), anchor, 1 / s)
         np.testing.assert_allclose(result, bridge, atol=1e-9)
 
     def test_bridge_windows_pad_with_nearest_placed(self):
         bridges = list(np.arange(10) * .5)          # 0.0 .. 4.5
         placed = list(5.0 + np.arange(30) * .5)     # 5.0 .. 19.5
-        windows = load_script().bridge_windows(bridges, placed, size=16)
+        windows = hybrid_bridges.bridge_windows(bridges, placed, size=16)
         self.assertEqual([list(b) for b, _ in windows], [[0, 1, 2, 3, 4], [5, 6, 7, 8, 9]])
         for b, p in windows:
             self.assertEqual(len(b) + len(p), 16)
@@ -46,13 +39,17 @@ class BridgeHelperTests(unittest.TestCase):
         lingbot = dict(a=None, b=None, c=None, d=None)
         placed = dict(a=None, c=None)
         times = dict(a=1., b=3., c=2., d=.5)
-        self.assertEqual(load_script().bridge_frames(lingbot, placed, times), ['d', 'b'])
+        self.assertEqual(hybrid_bridges.bridge_frames(lingbot, placed, times), ['d', 'b'])
+
+    def test_all_frames_placed_means_no_bridges(self):
+        times = {'f0': 0.0, 'f1': 0.5}
+        self.assertEqual(hybrid_bridges.bridge_frames({'f0': None, 'f1': None}, {'f0': {}, 'f1': {}}, times), [])
 
     def test_no_bridges_gives_no_windows(self):
-        self.assertEqual(load_script().bridge_windows([], [0., .5, 1.]), [])
+        self.assertEqual(hybrid_bridges.bridge_windows([], [0., .5, 1.]), [])
 
     def test_distortion_models(self):
-        distortion = load_script().distortion
+        distortion = hybrid_bridges.distortion
         K, coefficients = distortion('OPENCV', [500, 510, 320, 240, .1, -.05, .001, .002])
         np.testing.assert_allclose(K, [[500, 0, 320], [0, 510, 240], [0, 0, 1]])
         np.testing.assert_allclose(coefficients, [.1, -.05, .001, .002])
@@ -71,21 +68,21 @@ class BlendTests(unittest.TestCase):
         return (t, np.eye(4), R)  # LingBot anchor at the bridge pose, so each side carries to the anchor's own pose
 
     def test_one_sided_bridge_uses_its_only_anchor(self):
-        script = load_script()
+        script = hybrid_bridges
         _, L, P = self.anchor(0., 1., 0.)
         np.testing.assert_allclose(script.blend_bridge_pose(np.eye(4), 2., (0., L, P), None, 1.),
                                    script.bridge_pose(np.eye(4), L, P, 1.))
         np.testing.assert_allclose(script.blend_bridge_pose(np.eye(4), -1., None, (0., L, P), 1.), P)
 
     def test_disagreement_is_spread_by_time(self):
-        pose = load_script().blend_bridge_pose(np.eye(4), 1., self.anchor(0., 0., 0.), self.anchor(4., 2., np.pi / 2), 1.)
+        pose = hybrid_bridges.blend_bridge_pose(np.eye(4), 1., self.anchor(0., 0., 0.), self.anchor(4., 2., np.pi / 2), 1.)
         self.assertAlmostEqual(pose[0, 3], .5)
         self.assertAlmostEqual(np.arctan2(pose[1, 0], pose[0, 0]), np.pi / 8)
         np.testing.assert_allclose(pose[:3, :3] @ pose[:3, :3].T, np.eye(3), atol=1e-12)
 
     def test_bridge_at_an_anchor_time_takes_that_anchor(self):
         a, b = self.anchor(0., 0., 0.), self.anchor(4., 2., .3)
-        np.testing.assert_allclose(load_script().blend_bridge_pose(np.eye(4), 0., a, b, 1.), a[2], atol=1e-12)
+        np.testing.assert_allclose(hybrid_bridges.blend_bridge_pose(np.eye(4), 0., a, b, 1.), a[2], atol=1e-12)
 
 
 class RigidGroupTests(unittest.TestCase):
@@ -98,13 +95,13 @@ class RigidGroupTests(unittest.TestCase):
         for k, c in enumerate(centres):
             target[f'f{k}'] = np.eye(4); target[f'f{k}'][:3, 3] = 2 * c + [10, 0, 0]
         target['f3'][2, 3] += 9.
-        poses = load_script().rigid_group_poses(colmap, target)
+        poses = hybrid_bridges.rigid_group_poses(colmap, target)
         np.testing.assert_allclose(np.array([poses[f'f{k}'][:3, 3] for k in range(6)]), 2 * centres + [10, 0, 0], atol=1e-6)
         np.testing.assert_allclose(poses['f2'][:3, :3], np.eye(3), atol=1e-6)
 
     def test_too_few_frames_leave_the_group_to_per_frame_carrying(self):
         colmap = {'a': np.c_[np.eye(3), [0., 0., 0.]], 'b': np.c_[np.eye(3), [-1., 0., 0.]]}
-        self.assertEqual(load_script().rigid_group_poses(colmap, {f: np.eye(4) for f in colmap}), {})
+        self.assertEqual(hybrid_bridges.rigid_group_poses(colmap, {f: np.eye(4) for f in colmap}), {})
 
     def test_a_straight_walk_group_falls_back_to_per_frame_carrying(self):
         # Phase 2 rejects such a group because its centres are collinear; the same fit must not stop the bridge stage.
@@ -112,7 +109,7 @@ class RigidGroupTests(unittest.TestCase):
         target = {f: np.eye(4) for f in colmap}
         for k, f in enumerate(colmap):
             target[f][:3, 3] = [2. * k, 0, 0]
-        self.assertEqual(load_script().rigid_group_poses(colmap, target), {})
+        self.assertEqual(hybrid_bridges.rigid_group_poses(colmap, target), {})
 
 
 if __name__ == '__main__':
