@@ -1,8 +1,11 @@
 import importlib.util
+import io
+import json
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from room_reconstruction import pipeline_hybrid
 from room_reconstruction import pipeline_steps as steps
@@ -96,6 +99,50 @@ class HybridStageTests(unittest.TestCase):
                                                   dict(frame_id='c', verdict='low_detail')])
         self.assertEqual((coverage['processed'], coverage['gaps']), (2, ['c', 'd']))
 
+
+
+def load_script(name):
+    spec = importlib.util.spec_from_file_location('stop_' + name, Path(__file__).resolve().parents[1] / 'scripts' / (name + '.py'))
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    return module
+
+
+class StopContractTests(unittest.TestCase):
+    """The stage scripts write the stop the orchestrator maps to a readable reason."""
+
+    def test_every_script_stop_has_a_reason(self):
+        from room_reconstruction import hybrid_trajectory
+        for stop in (hybrid_trajectory.STOP_TOO_LONG, 'root_fit_failed', 'placement_inconsistent'):
+            self.assertIn(stop, pipeline_hybrid.STOPS)
+
+    def test_trajectory_oom_writes_the_stop_and_keeps_the_report(self):
+        script = load_script('run_hybrid_trajectory')
+        with TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            stop = script.TrajectoryStop('LingBot ran out of memory at keyframe interval 16 (654 frames)',
+                                         dict(stage='hybrid_trajectory', oom_attempts=[dict(keyframe_interval=16)]))
+            with patch.object(sys, 'argv', ['s', '--audit-run', 'A', '--config', 'c.yaml', '--run-id', 'r']), \
+                    patch.object(sys, 'stderr', io.StringIO()), \
+                    patch.object(script, 'create_run_dir', return_value=run), patch.object(script, 'execute', side_effect=stop):
+                self.assertEqual(script.main(), 2)
+            status = json.loads((run / 'status.json').read_text())
+            self.assertEqual((status['status'], status['stop'], status['error_type']), ('failed', 'trajectory_too_long', 'ValueError'))
+            self.assertEqual(json.loads((run / 'report.json').read_text())['oom_attempts'], [dict(keyframe_interval=16)])
+            self.assertFalse(StageExecutionError('Stage exited 2', run, status).resource_wait)
+
+    def test_placement_stop_writes_the_stop_and_keeps_the_report(self):
+        from room_reconstruction.hybrid_place import PlacementStop
+        script = load_script('run_hybrid_place')
+        for stop in ('root_fit_failed', 'placement_inconsistent'):
+            with self.subTest(stop=stop), TemporaryDirectory() as tmp:
+                run = Path(tmp)
+                with patch.object(sys, 'stderr', io.StringIO()), patch.object(script, 'create_run_dir', return_value=run), \
+                        patch.object(script, 'check_runtime'), patch.object(script, 'load_config', return_value={}), \
+                        patch.object(script, 'execute', side_effect=PlacementStop(stop, dict(stop=stop, reason='Root component could not be fitted'))):
+                    self.assertEqual(script.main(['--config', 'c.json', '--run-id', 'r']), 2)
+                status = json.loads((run / 'status.json').read_text())
+                self.assertEqual((status['status'], status['stop'], status['error_type']), ('failed', stop, 'ValueError'))
+                self.assertEqual(json.loads((run / 'report.json').read_text())['stop'], stop)
 
 if __name__ == '__main__':
     unittest.main()
