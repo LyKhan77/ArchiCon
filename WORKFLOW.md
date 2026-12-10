@@ -14,9 +14,9 @@ HTML yang dibangun berikutnya memakai desain room tour ArchiCon untuk arsitektur
 |---|---|
 | Registrasi | SHA, metadata, durasi dan kapasitas sampling dari video input; tanpa konstanta capture lama |
 | Worker | Detached server process, lock job/GPU, status/log persisten, fingerprint dan checksum |
-| Numerik | Adapter audit → kamera → DA3 → filtering/TSDF → render → denah/viewer |
-| Kamera | World terpisah dipertahankan; frame pose ekstrem dikarantina tanpa membuang seluruh komponen |
-| Delivery | Mesh detail GLB, SVG/PNG, HTML offline, coverage, kegagalan komponen, manifest SHA |
+| Numerik | Adapter audit → lintasan LingBot → kamera → DA3 → filtering/TSDF → render → penyatuan Hybrid → denah/viewer |
+| Kamera | Area COLMAP diproses terpisah sampai S06R; frame pose ekstrem dikarantina tanpa membuang seluruh komponen. S06H menyatukan semuanya menjadi satu dunia |
+| Delivery | Satu dunia: `mesh/world.glb`, SVG/PNG, HTML offline ≤ 100 MB, laporan fusi, coverage, kegagalan komponen, manifest SHA |
 | Browser QA | Offline, semua pilihan komponen, denah dan mobile diuji pada paket cache |
 | Kalibrasi | Simpan/muat JSON; terikat component ID dan SHA viewer mesh; skala world independen |
 | Review | Input, prompt dan schema JSON manual; kualitas unassessed sampai keputusan diterapkan |
@@ -101,15 +101,17 @@ flowchart TD
 |---|---|
 | S00/S01 | Input SHA/config resolved; model/runtime/resource gate sebelum komputasi |
 | S02 | Full-timeline keyframe, source PTS, hash RGB, audit dan contact sheet; default base 2fps dengan adaptive 4fps pada interval gerak tinggi, tanpa frame sintetis |
+| S02T | GPU, `.venv-lingbot`. Lintasan LingBot-Map v1 untuk semua frame audit (pose saja; geometri tetap COLMAP + DA3). Interval keyframe 8, naik ke 16 saat OOM; lewat 16 job berhenti. Allocator = 14 GiB − konteks CUDA yang diukur, jadi batas runner tetap |
 | S03 | Sparse components, K/pose, undistorted RGB; sequential overlap/loop closure dapat dipakai untuk menjembatani lintasan, outlier tetap ditolak/dikarantina. Eksperimen kamera memakai attempt baru: `--seed-database-run` (salin database S03 selesai), `--fixed-intrinsics-from` (bekukan intrinsics + verifikasi ulang), `--seed-features-only` (hanya fitur seed; matching baru, termasuk `--quadratic-overlap`/loop detection) `--min-model-size` dan `--merge-shared-models` (gabungkan model yang berbagi ≥6 frame terdaftar lewat Sim(3), triangulasi ulang + BA global, sebelum depth; satu TSDF, tanpa mesh ganda); loop closure baru wajib dicek manual sebelum dipakai; bandingkan dengan `scripts/camera_continuity_metrics.py` |
-| S03C | Otomatis bila `processing.continuity.enabled` dan baseline S03 punya >1 area diterima (bukan job reuse kamera). `S03_continuity`: attempt kamera CPU seeded dari baseline dengan flag E3 (`--seed-features-only`, intrinsics `component_000` dibekukan, sequential 32 + quadratic overlap + loop detection, `--min-model-size 10`, `--merge-shared-models`). Merge model memakai titik 3D bersama (LMedS + MAD) dan gate reprojeksi relatif terhadap error model sendiri; tanpa angka tetap. Gagal, atau area sambung masih berbagi frame tanpa ter-merge (`continuity_overlap_unmerged`) → lanjut kamera baseline (alasan di `loop-check.json`). `S03L_loop_pairs`: ≤8 pasangan ≥20 dtk yang menghubungkan area baseline berbeda + selisih coverage. Tanpa link baru → baseline. Ada link → worker berhenti `awaiting_loop_check` sebelum S05; user Setujui (kamera sambung) / Tolak (baseline) di dashboard atau `run_pipeline.py loop-check --decision`; keputusan eksklusif, terikat SHA bukti pasangan (rerun dengan bukti identik tetap memakai keputusan), lalu `resume` memakai ulang stage ter-cache |
 | S04 | Mask sesuai frame/grid/hash. Kaca/manual kosong tetap unreviewed; tidak memakai polygon capture lama |
 | S05 | GPU. DA3 conditioned per komponen/window; resolusi `processing.depth_resolution` (default 756, sisi terpanjang); frame/K/pose konsisten, optical-axis Z, unit map relatif |
 | S06 | GPU. Confidence/spatial/person filtering; multi-view evidence di CUDA terhadap `processing.multiview_neighbors` (default 8) tetangga waktu dengan toleransi adaptif per pasangan (3 × 1,4826 × MAD residual relatif; overlap <500 piksel = unknown); TSDF Open3D VoxelBlockGrid CUDA (CPU bila CUDA tidak ada), voxel = median depth / `voxel_divisor` (default 120); statistik topologi hemat memori; GLB/PLY valid |
 | S06R | Actual-triangle render, SHA mesh/kamera, transform world→viewer sebelum exporter |
-| S06G | Alignment global opsional: shared camera Sim(3), validasi terpisah, orientasi dan cycle; `no_alignment` tetap membawa bukti/fallback |
-| S07 | Irisan, SVG/PNG, peta warna top-down, lintasan, viewer mesh. Bila lantai gagal, 3D valid dipertahankan dengan peringatan denah |
-| S08 | HTML embedded dan browser QA; setiap keyframe processed/gap, world berbeda tidak dipaksa digabung |
+| S06H_place | GPU, `.venv-geometry`. Grup kamera COLMAP ditempatkan pada lintasan LingBot (Sim3), lalu ICP + pose graph; grup dengan sambungan terburuk dilepas menjadi bridge sampai gerbang sambungan lolos |
+| S06H_bridges | GPU, `.venv-inference`. Depth DA3 untuk frame yang tidak ditempatkan, pada pose yang dibawa lintasan LingBot; grup yang dilepas bergerak sebagai satu badan kaku. Tanpa bridge, DA3 tidak dimuat |
+| S06H_fuse | GPU, `.venv-geometry`. Fusi satu pemilik per area + free space, lalu GPU TSDF: satu komponen `world` (`world.glb`, kamera, render manifest, `overview.png`) dan laporan fusi (bridge, jeda lintasan, bagian minim detail, stacking, floaters) |
+| S07 | Irisan, SVG/PNG, peta warna top-down, lintasan, viewer mesh dari satu dunia. Divisor viewer diskalakan agar HTML mendekati 100 MB (dua pass, prediksi 4/3 × aset embedded + data + viewer); divisor preset refinement hanya diturunkan. Bila lantai gagal, 3D valid dipertahankan dengan peringatan denah |
+| S08 | HTML embedded dan browser QA; setiap keyframe processed/gap; HTML > 100 MB ditolak |
 | S09 | Menyiapkan input/prompt/schema review; tidak memulai reviewer |
 | S10 | Setelah apply-review: preset dan downstream; kandidat menunggu review manual baru |
 | S11 | Delivery immutable dengan status execution/review/quality/scale terpisah |
@@ -118,9 +120,18 @@ Komponen yang seluruh frame-nya duplikat komponen lebih besar dapat dilewati; ov
 
 Profil room-tour default memakai adaptive sampling (base 2fps, high-motion 4fps) dan sequential matching overlap32. Loop closure hanya boleh diaktifkan jika `processing.vocab_tree_path` menunjuk ke vocabulary tree lokal; pipeline offline tidak mengunduh asset. `auto` tetap memakai exhaustive untuk≤400keyframe yang benar-benar diaudit (maks79.800pasangan); di atasnya sequential dengan overlap16. Adaptive sampling hanya memilih frame asli dan menaikkan kepadatan di interval gerak tinggi; tidak memperbaiki motion blur. Mode, overlap dan loop closure dapat diubah lewat `processing`; ini bukan jaminan semua video akan tersambung. Klip dinding polos dapat tetap gagal initial pair tanpa variasi geometri/kalibrasi yang cukup.
 
-`processing.global_alignment: true` menjalankan S06G setelah semua render. Minimal enam frame kamera bersama diperlukan: dua pertiga untuk fitting, sisanya untuk validasi. Maksimum error pusat kamera 2% bentang lintasan bersama dan orientasi 3°; lintasan hampir kollinear/refleksi/cycle tidak konsisten ditolak. Root memakai `main`, atau world valid dengan kamera terbanyak jika `main` tidak tersedia. Jika root terisolasi tetapi grup lain punya alignment valid, dipilih grup tersambung dengan frame unik terbanyak; root awal tetap fallback dan keputusan dicatat di laporan. GLB tiap area dikembalikan dari world tampilannya sebelum transformasi menuju viewer root diterapkan. Ini pemeriksaan konsistensi kamera, bukan ground truth.
+Hybrid adalah satu-satunya jalur (keputusan pengguna 2026-12-08). S06G global alignment dan langkah continuity (S03C sambung kamera + S03L cek loop) dihapus; job atau profil lama yang masih memakai `global_alignment` atau `continuity.enabled` ditolak dengan pesan "Jalankan ulang sebagai job baru." Delivery lama tetap terbaca.
 
-Jika lebih dari satu world terhubung ke root, `mesh/architecture.glb` dan pilihan **Arsitektur gabungan · kandidat** beserta denah tersedia dalam HTML. Sidebar menampilkan grup gabungan dan semua fallback; world yang sudah digabung tidak diduplikasi di sidebar. Semua mesh lokal asli tetap tersedia di `mesh/` untuk inspeksi, sedangkan denah HTML memakai grup gabungan. Tahap ini menggabungkan triangle teramati, belum melakukan global TSDF, menghapus permukaan ganda atau menutup lubang. World tanpa bukti tetap fallback. Bila tidak ada edge lolos, tidak dibuat mesh gabungan dummy; laporan `reports/global-alignment.json` menjelaskan `no_alignment`, dan pipeline komponen tetap selesai. Frame-ID yang sama diperlukan pada tahap ini; pencocokan gambar lintas-world/PnP bridge belum diimplementasikan.
+Bila Hybrid tidak bisa jalan, job berhenti (`execution_status` failed) dengan alasan yang terbaca di dashboard, tanpa delivery area terpisah:
+
+- **Video terlalu panjang** (S02T): "Video terlalu panjang untuk satu lintasan LingBot: memori GPU habis pada interval keyframe 16. Rekam ulang dalam beberapa take yang lebih pendek."
+- **Kamera tidak cocok dengan lintasan** (S06H_place): "Kamera COLMAP tidak bisa ditempatkan pada lintasan LingBot. Rekam ulang dengan gerakan lebih pelan di area bertekstur."
+- **Area tidak bisa disatukan** (S06H_place, tidak ada grup lagi yang bisa dilepas): "Area video tidak bisa disatukan menjadi satu dunia tanpa lapisan bertumpuk. Rekam ulang dengan gerakan lebih pelan di area bertekstur."
+- **Tidak ada area kamera valid** (setelah S06): "Tidak ada area kamera yang valid. Rekam ulang dengan gerakan lebih pelan di area bertekstur."
+
+Setiap alasan diakhiri "Lihat laporan Kualitas Rekaman di dashboard untuk bagian yang blur atau minim detail."
+
+Selain itu, hasil tetap dikirim dengan keterbatasan yang disebut di tour dan paket review: grup yang dilepas, bridge belum terverifikasi, bagian minim detail (hanya jalur, tanpa geometri) dan jeda lintasan. Penilaian kualitas tetap review manual.
 
 Jika semua komponen gagal, job failed dengan diagnosis di worker/stage log dan `component-failures.json` bila tersedia. Belum ada delivery mesh/tour atau paket review visual lengkap untuk kondisi tersebut. Tidak membuat geometri dummy.
 
@@ -139,7 +150,7 @@ Resource gate menghasilkan `waiting_resources`, exit code 75. Setelah kapasitas 
 
 Fingerprint mencakup hash file/isi direktori input, parameter, argv, source lokal relevan, compute profile dan identitas runtime yang dicatat. Adapter memeriksa kontrak model/kamera/depth. Reuse memerlukan status sukses, fingerprint cocok dan hash seluruh output cocok. Source yang berubah dapat memicu rerun konservatif.
 
-Attempt gagal tidak dipakai ulang. Input/parameter/output berubah menghasilkan attempt baru. S06 refinement mempertahankan kamera/depth valid; S07 mempertahankan mesh/render. Transaksi review dan kandidat selesai disimpan agar resource wait tidak menerapkan review dua kali. Jika worker mati keras dengan status masih running, operator perlu memeriksa PID/log/lock; deteksi seluruh stale-worker otomatis belum tersedia.
+Attempt gagal tidak dipakai ulang. Input/parameter/output berubah menghasilkan attempt baru. S06 refinement mempertahankan kamera/depth valid, lintasan S02T, S06H_place dan S06H_bridges (keduanya hanya membaca depth S05), lalu menjalankan ulang S06H_fuse dan S07; S07 mempertahankan mesh/render dan seluruh tahap Hybrid. Bila refinement kehilangan area, penempatan dibangun ulang dari area yang tersisa. Transaksi review dan kandidat selesai disimpan agar resource wait tidak menerapkan review dua kali. Jika worker mati keras dengan status masih running, operator perlu memeriksa PID/log/lock; deteksi seluruh stale-worker otomatis belum tersedia.
 
 ## 5. Review manual dan refinement
 
@@ -205,12 +216,10 @@ outputs/.run-index/<run_id>.json                         # resolver + transfer c
 end_product/<job>/
   latest.json                                            # pointer mutable
   v001/
-    mesh/<component>.glb
-    mesh/architecture.glb                              # hanya jika alignment lolos
-    denah/<component>.svg, <component>.png, <component>-topdown.png
+    mesh/world.glb                                     # satu dunia; mesh per area tetap di attempt stage
+    denah/world.svg, world.png, world-topdown.png
     room_tour/index.html
-    reports/{coverage.json,component-failures.json}
-    reports/global-alignment.json                      # bila S06G diaktifkan
+    reports/{coverage.json,component-failures.json,hybrid-fusion.json}
     calibration.json, README.md, manifest.json
 ```
 

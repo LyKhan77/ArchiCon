@@ -4,6 +4,22 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 
 ## [Unreleased]
 
+### Hybrid pipeline: one world per video (branch `feat/hybrid-pipeline`) — 2026-12-10
+
+- **Hybrid is the only pipeline path** (user decision 2026-12-08). Every new job ends in one fused world per video: COLMAP + DA3 give the geometry, LingBot-Map v1 only joins the components.
+- **New stages.**
+  - `S02T_trajectory` (`.venv-lingbot`, GPU) right after the audit: one LingBot pose per audited frame. Keyframe interval 8, then 16 on CUDA OOM. The allocator cap is 14 GiB minus the measured CUDA context, so the runner limits (14 GiB GPU, 6 GiB RSS) stay unchanged.
+  - `S06H_place` (`.venv-geometry`): Sim3 placement on the LingBot path, ICP + pose graph, demotion of the worst-junction group.
+  - `S06H_bridges` (`.venv-inference`): DA3 depth for unplaced frames on carried poses; DA3 is not loaded when every frame was placed.
+  - `S06H_fuse` (`.venv-geometry`): ownership fusion + GPU TSDF into one component `world` with a fusion report and an overview render.
+  - `S07` predicts the HTML size and rescales the viewer divisor so the tour fills, but stays under, 100 MB; a refinement preset divisor only shrinks.
+- **The job stops with a reason instead of delivering separate areas.** Video too long for one LingBot path, cameras that do not fit the path, areas that cannot be joined without stacked layers, or no valid camera area. Each reason points to the capture report; the dashboard shows the reason with a link "Unduh laporan Kualitas Rekaman".
+- **Delivery** holds only the fused world: `mesh/world.glb`, `denah/world.*`, `reports/hybrid-fusion.json`; an HTML over 100 MB is refused. The review packet lists component `world`, puts the fused render first and carries the fusion QA numbers (path breaks, low-detail frames, unverified share, stacking, floaters p90, demoted groups).
+- **Refinement reuse.** An S06 refinement reuses S02T, placement and bridges and reruns only the fusion and the tour; an S07 refinement reruns only the tour.
+- **Removed.** S06G global alignment, the continuity step (S03C camera merge, S03L loop check, `awaiting_loop_check`, the `loop-check` CLI and the dashboard loop-check card) and the experiment scripts (`scripts/scaffold_*.py` except `scaffold_compare.py`, `scripts/lingbot_pilot.py`). Jobs or profiles that still set `global_alignment` or `continuity.enabled` are refused with "Jalankan ulang sebagai job baru."; existing deliveries keep working.
+- **Dashboard fix.** The snapshot takes the audit run from `S02_` stages only, so `S02T_trajectory` no longer hides the capture report.
+- Tests: 574 Python (34 skipped on the laptop: Open3D/SciPy/trimesh run on the server) and Node dashboard/tour tests pass. Server validation runs are pending (announced to the user first).
+
 ### LingBot scaffold: one world per video (experiment, branch `exp/lingbot-scaffold`) — 2026-12-04
 
 - **Scaffold experiment** (not yet a pipeline stage). `scripts/scaffold_*.py` turns a finished DA3-only job into one world:

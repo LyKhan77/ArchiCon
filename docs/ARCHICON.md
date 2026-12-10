@@ -31,16 +31,20 @@ Terminal mencetak `http://<IP-LAN>:8765`; buka alamat itu dari device lain. **Ta
 
 Room tour memakai workspace arsitektur/interior dark mode yang selaras dengan dashboard: thumbnail komponen, kontrol potongan model, canvas 3D, lembar denah terang dan pengukuran draft. Font juga embedded sehingga HTML tetap offline. Untuk job `lantai3_part1_1016_1525`, hasil terbaru adalah v002; refresh halaman jika sebelumnya masih membuka v001. [Panduan kontrol room tour](ROOM_TOUR.md).
 
-## Cek loop (sambung area)
+## Satu dunia dan job yang berhenti
 
-Bila kamera baseline terpecah menjadi beberapa area, job menjalankan satu run kamera "sambung" di CPU. Jika run itu menemukan link loop baru, job berhenti sebelum depth dengan status **Menunggu cek loop**; GPU belum dipakai.
+Setiap job baru menghasilkan satu dunia per video. Tab Progress menampilkan **Lintasan LingBot** (S02T) setelah audit dan **Penyatuan satu dunia** (S06H) setelah render; tidak ada pilihan atau kartu cek loop. Tour berisi satu komponen "Satu dunia" beserta daftar jeda lintasan dan bagian tanpa geometri.
 
-- Tab Progress menampilkan kartu **Cek loop**: selisih coverage (frame/area baseline → sambung, rentang yang hilang) dan ≤8 pasangan thumbnail. Periksa apakah tiap pasangan menunjukkan tempat yang sama; arah sama dengan posisi berbeda tetap dihitung sama.
-- **Setujui, lanjut depth** memakai kamera hasil sambung; **Tolak, pakai baseline** memakai kamera baseline. Klik langsung melanjutkan job. Keputusan tidak dapat diubah; untuk pilihan lain buat job baru.
-- Judul tab mendapat `(!)` selama ada job menunggu. **Aktifkan notifikasi** (sekali) mengizinkan notifikasi desktop browser saat job baru menunggu; tab dashboard harus terbuka.
-- CLI: `rtk proxy .venv/bin/python scripts/run_pipeline.py loop-check --job-id JOB --decision approved|rejected`, lalu `resume`.
-- Bila run sambung masih menyisakan area yang berbagi frame tetapi tidak tergabung, job memakai kamera baseline tanpa kartu cek loop, supaya mesh tidak bertumpuk dobel.
-- Matikan dengan `continuity.enabled: false` di `configs/pipeline.yaml`. Job dengan baseline satu area, job lama, dan job `--reuse-config` kamera berjalan seperti sebelumnya.
+Bila Hybrid tidak bisa jalan, status menjadi **Proses terhenti** dan catatan di bawah judul menyebut penyebabnya:
+
+- **Video terlalu panjang** (S02T): "Video terlalu panjang untuk satu lintasan LingBot: memori GPU habis pada interval keyframe 16. Rekam ulang dalam beberapa take yang lebih pendek."
+- **Kamera tidak cocok dengan lintasan** (S06H_place): "Kamera COLMAP tidak bisa ditempatkan pada lintasan LingBot. Rekam ulang dengan gerakan lebih pelan di area bertekstur."
+- **Area tidak bisa disatukan** (S06H_place, tidak ada grup lagi yang bisa dilepas): "Area video tidak bisa disatukan menjadi satu dunia tanpa lapisan bertumpuk. Rekam ulang dengan gerakan lebih pelan di area bertekstur."
+- **Tidak ada area kamera valid** (setelah S06): "Tidak ada area kamera yang valid. Rekam ulang dengan gerakan lebih pelan di area bertekstur."
+
+Setiap alasan diakhiri "Lihat laporan Kualitas Rekaman di dashboard untuk bagian yang blur atau minim detail."
+
+Tombol **Unduh laporan Kualitas Rekaman** di bawah catatan itu membuka laporan rekaman (bagian blur/minim detail) untuk merencanakan rekaman ulang. Job atau profil lama dengan gabungan area atau cek loop ditolak dengan "Jalankan ulang sebagai job baru."
 
 ## Ringkas storage
 

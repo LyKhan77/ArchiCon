@@ -1,10 +1,10 @@
 # ArchiCon — Video → Mesh, Denah dan Room Tour
 
-Pipeline untuk video iPhone/ruangan: kamera COLMAP → DA3 depth → filtering/TSDF → mesh detail, denah draft dan satu HTML offline. Video penuh acuan dan smoke30s telah diuji. Semua keyframe dicatat sebagai processed atau gap; kelengkapan frame tidak menjamin seluruh interior terlihat.
+Pipeline untuk video iPhone/ruangan: kamera COLMAP → DA3 depth → filtering/TSDF per area → penyatuan Hybrid sepanjang lintasan LingBot-Map v1 → satu dunia per video: mesh, denah draft dan satu HTML offline. Video penuh acuan dan smoke30s telah diuji. Semua keyframe dicatat sebagai processed atau gap; kelengkapan frame tidak menjamin seluruh interior terlihat.
 
 Review tetap **manual**. Script menyiapkan output dan QA lalu berhenti; tidak memanggil agent/LLM atau layanan review otomatis. Dimensi memakai unit relatif sampai ada pengukuran nyata.
 
-Profil CLI opsional `--pipeline-config configs/pipeline.dense.yaml` memakai frame asli 4 fps dan matching lebih rapat. S06G dapat menghasilkan kandidat mesh/denah/HTML gabungan untuk area yang alignment kameranya lolos validasi; area lain tetap fallback. Ini belum jaminan rekonstruksi seluruh bangunan. [Alur dan batas](WORKFLOW.md).
+Profil CLI opsional `--pipeline-config configs/pipeline.dense.yaml` memakai frame asli 4 fps dan matching lebih rapat. Hybrid adalah satu-satunya jalur: area COLMAP ditempatkan pada lintasan LingBot dan difusi menjadi satu dunia; tidak ada lagi delivery area terpisah. Bila Hybrid tidak bisa jalan, job berhenti dengan alasan dan arahan rekam ulang. Satu dunia belum jaminan rekonstruksi seluruh bangunan; jeda lintasan dan bagian tanpa geometri disebut di tour. [Alur dan batas](WORKFLOW.md).
 
 Checkpoint source: [CHANGELOG.md](CHANGELOG.md). Untuk checkout baru, ikuti [SETUP](docs/SETUP.md); profil mesin aktif, media/model, hasil rekonstruksi dan rencana kerja tidak disertakan Git. Panduan kontribusi dan batas operasi: [AGENTS.md](AGENTS.md).
 
@@ -59,9 +59,10 @@ outputs/jobs/<job_id>/
 end_product/<job_id>/
   latest.json                  Pointer ke versi terbaru + status kualitas
   v001/
-    mesh/, denah/              GLB detail dan SVG/PNG draft
+    mesh/world.glb             Mesh detail satu dunia (mesh per area tetap di attempt stage)
+    denah/world.*              Denah SVG/PNG draft dan peta warna top-down
     room_tour/index.html       Satu file HTML offline
-    reports/                   Coverage, kegagalan komponen dan review
+    reports/                   Coverage, kegagalan komponen, hybrid-fusion.json dan review
     calibration.json           Default relatif; import/export draft pada HTML
     manifest.json, README.md   Checksum dan petunjuk paket
 ```

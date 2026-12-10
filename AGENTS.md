@@ -12,6 +12,7 @@ This is a working reconstruction MVP, not a survey-grade floorplan or a guarante
 - FFmpeg/ffprobe, OpenCV and NumPy: ingestion, frame selection and diagnostics.
 - PyCOLMAP 4.2.1 CPU: SfM camera recovery, calibration and undistortion.
 - DA3-LARGE with PyTorch/CUDA: pose-conditioned depth; Open3D 0.19/Trimesh: CPU TSDF, geometry and export.
+- LingBot-Map v1 (`.venv-lingbot`): camera trajectory that joins COLMAP components into one world.
 - Vanilla HTML/CSS/JavaScript: ArchiCon dashboard; Three.js 0.186.1 and esbuild 0.28.2: offline room tour.
 - Python unittest, Node tests and Playwright CLI 0.1.22: verification. OpenSSH/rsync: transport.
 
