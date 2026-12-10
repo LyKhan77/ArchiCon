@@ -58,7 +58,11 @@ def integrate_mesh_gpu(frames, voxel_length, sdf_trunc, depth_trunc, device='CUD
         # Float depth requires float colour (Open3D accepts float/float or uint16/uint8).
         color_image=o.t.geometry.Image(o.core.Tensor(np.ascontiguousarray(rgb,np.float32)/255.0)).to(dev)
         intrinsic=o.core.Tensor(K,o.core.float64);extrinsic=o.core.Tensor(E,o.core.float64)
-        blocks=grid.compute_unique_block_coordinates(depth_image,intrinsic,extrinsic,1.0,float(depth_trunc),multiplier)
+        try:blocks=grid.compute_unique_block_coordinates(depth_image,intrinsic,extrinsic,1.0,float(depth_trunc),multiplier)
+        except RuntimeError as exc:
+            # A frame masked out completely (other frames own all it saw) adds nothing, as on the CPU path; Open3D raises.
+            if 'No block is touched' not in str(exc):raise
+            continue
         grid.integrate(blocks,depth_image,color_image,intrinsic,intrinsic,extrinsic,1.0,float(depth_trunc),multiplier)
     mesh=grid.extract_triangle_mesh(weight_threshold=1.0).to_legacy()
     mesh.vertex_colors=o.utility.Vector3dVector(unit_colors(np.asarray(mesh.vertex_colors)))

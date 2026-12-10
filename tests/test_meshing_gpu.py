@@ -30,5 +30,20 @@ class GpuMeshingTests(unittest.TestCase):
         self.assertLess(abs(len(gpu.vertices) - len(cpu.vertices)) / len(cpu.vertices), .35)
 
 
+    def test_frame_that_contributes_no_depth_is_skipped(self):
+        # Fusion masks a frame out completely when other frames own everything it saw; Open3D would abort the mesh.
+        import open3d as o3d
+        device = 'CUDA:0' if o3d.core.cuda.is_available() else 'CPU:0'
+        one_pixel = np.zeros((60, 80), bool); one_pixel[1, 1] = True  # Open3D samples every 4th pixel: touches no block
+        def frames():
+            for k, (frame, mask) in enumerate(plane_frames()):
+                yield frame, mask
+                if k == 2:
+                    yield frame, np.zeros_like(mask)
+                    yield frame, one_pixel
+        plain = integrate_mesh_gpu(plane_frames(), .02, .08, 4.0, device=device)
+        mesh = integrate_mesh_gpu(frames(), .02, .08, 4.0, device=device)
+        self.assertEqual((len(mesh.vertices), len(mesh.triangles)), (len(plain.vertices), len(plain.triangles)))
+
 if __name__ == '__main__':
     unittest.main()
