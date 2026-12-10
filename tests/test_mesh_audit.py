@@ -61,4 +61,21 @@ class MeshAuditTests(unittest.TestCase):
         self.assertAlmostEqual(float(one['depth'][0,0]),3,places=5)
 
 
+    @unittest.skipUnless(importlib.util.find_spec('open3d'),'Raycasting backend tested on server')
+    def test_overview_shows_a_box_from_outside(self):
+        from room_reconstruction import mesh_audit
+        from room_reconstruction.mesh_audit import TriangleRenderer
+        renderer=TriangleRenderer(*unit_cube_arrays())
+        image=mesh_audit.overview_image(renderer,np.array([[0,0,0],[1,1,1.]]),np.eye(4))
+        self.assertEqual(image.size,(1920,568))
+        self.assertGreater((np.asarray(image)[28:,:960]!=[32,36,42]).any(axis=2).mean(),.01)
+
+
+def unit_cube_arrays():
+    """Vertices, triangles and grey colours of a closed unit cube with outward faces."""
+    v=np.array([[x,y,z] for x in (0,1) for y in (0,1) for z in (0,1)],np.float32)
+    quads=[(0,1,3,2),(4,6,7,5),(0,4,5,1),(2,3,7,6),(0,2,6,4),(1,5,7,3)]
+    t=np.array([tri for a,b,c,d in quads for tri in ((a,b,c),(a,c,d))],np.uint32)
+    return v,t,np.full((8,3),.6,np.float32)
+
 if __name__=='__main__':unittest.main()

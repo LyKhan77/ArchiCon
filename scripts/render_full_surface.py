@@ -68,6 +68,7 @@ def execute(run,args):
     from PIL import Image,ImageDraw
     from room_reconstruction.full_take import prepare_component
     from room_reconstruction.depth_da3 import expected_resize
+    from room_reconstruction import mesh_audit
     from room_reconstruction.mesh_audit import TriangleRenderer,pinhole_rays
     if o3d.__version__!='0.19.0' or importlib.metadata.version('open3d')!='0.19.0' or np.__version__!='1.26.4':
         raise ValueError('Validated NumPy/Open3D geometry backend required')
@@ -113,22 +114,7 @@ def execute(run,args):
     for index,panel in enumerate(thumbs):sheet.paste(panel,((index%4)*280,(index//4)*266))
     sheet.save(run/'full_path_review.jpg',quality=93)
     # Fixed overview of all triangles, including the useful exterior backface comparison.
-    bounds=np.asarray(selected['bounds'])
-    corners=np.asarray(np.meshgrid(*zip(bounds[0],bounds[1]))).reshape(3,-1).T
-    corners=corners@transform[:3,:3].T+transform[:3,3]
-    center=(corners.min(0)+corners.max(0))/2
-    span=float(np.linalg.norm(corners.max(0)-corners.min(0)))
-    eye=center+np.array([.75,.65,1.])*span
-    forward=center-eye;forward/=np.linalg.norm(forward)
-    right=np.cross(forward,[0,1,0]);right/=np.linalg.norm(right);down=np.cross(forward,right)
-    view=np.eye(4);view[:3,:3]=np.column_stack([right,down,forward]);view[:3,3]=eye
-    view=np.linalg.inv(transform)@view
-    two,one=renderer.render(pinhole_rays([[800,0,480],[0,800,270],[0,0,1]],view,960,540))
-    overview=Image.new('RGB',(1920,568),(245,245,245));draw=ImageDraw.Draw(overview)
-    for column,(render,label) in enumerate(((one,'Single sided overview'),(two,'Double sided overview'))):
-        image=np.rint(render['rgb']*255).astype(np.uint8);image[~render['hit']]=[32,36,42]
-        overview.paste(Image.fromarray(image),(column*960,28));draw.text((column*960+5,7),label,fill=(0,0,0))
-    overview.save(run/'overview.png')
+    mesh_audit.overview_image(renderer,np.asarray(selected['bounds']),transform).save(run/'overview.png')
     video=run/'full-path-review.mp4'
     command=['ffmpeg','-hide_banner','-loglevel','error','-nostdin','-framerate','2','-i',str(run/'frames/frame_%05d.png'),
         '-threads','4','-c:v','libx264','-pix_fmt','yuv420p','-crf','22','-movflags','+faststart',str(video)]

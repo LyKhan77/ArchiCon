@@ -70,6 +70,28 @@ class TriangleRenderer:
         return tuple(outputs)
 
 
+
+def overview_image(renderer,bounds,transform):
+    """Fixed 1920x568 overview of all triangles from outside the bounds (world), single- and double-sided side by side;
+    `transform` maps the world to the viewer axes the view direction is chosen in."""
+    from PIL import Image,ImageDraw
+    bounds=np.asarray(bounds,float);transform=np.asarray(transform,float)
+    corners=np.asarray(np.meshgrid(*zip(bounds[0],bounds[1]))).reshape(3,-1).T
+    corners=corners@transform[:3,:3].T+transform[:3,3]
+    center=(corners.min(0)+corners.max(0))/2
+    span=float(np.linalg.norm(corners.max(0)-corners.min(0)))
+    eye=center+np.array([.75,.65,1.])*span
+    forward=center-eye;forward/=np.linalg.norm(forward)
+    right=np.cross(forward,[0,1,0]);right/=np.linalg.norm(right);down=np.cross(forward,right)
+    view=np.eye(4);view[:3,:3]=np.column_stack([right,down,forward]);view[:3,3]=eye
+    view=np.linalg.inv(transform)@view
+    two,one=renderer.render(pinhole_rays([[800,0,480],[0,800,270],[0,0,1]],view,960,540))
+    overview=Image.new('RGB',(1920,568),(245,245,245));draw=ImageDraw.Draw(overview)
+    for column,(render,label) in enumerate(((one,'Single sided overview'),(two,'Double sided overview'))):
+        image=np.rint(render['rgb']*255).astype(np.uint8);image[~render['hit']]=[32,36,42]
+        overview.paste(Image.fromarray(image),(column*960,28));draw.text((column*960+5,7),label,fill=(0,0,0))
+    return overview
+
 def boundary_edges(triangles):
     t=np.asarray(triangles,np.int64)
     if t.ndim!=2 or t.shape[1]!=3 or (t<0).any():raise ValueError('Triangle indices required')
