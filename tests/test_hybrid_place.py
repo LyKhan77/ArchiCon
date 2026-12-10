@@ -6,6 +6,7 @@ import unittest
 import numpy as np
 
 from room_reconstruction import hybrid_place
+from room_reconstruction import pipeline_steps as steps
 
 
 class LingbotCentresTests(unittest.TestCase):
@@ -216,6 +217,23 @@ class NoRevisitTests(unittest.TestCase):
         self.assertAlmostEqual(edges['voxel'], .05)
         self.assertEqual(edges['skipped'], 'no revisit pairs')
 
+
+
+class PlaceWorldTests(unittest.TestCase):
+    def test_root_fit_failure_is_a_named_stop_with_a_report(self):
+        # root 'main' shares only two frames with LingBot: trimmed_similarity cannot fit
+        components = {'main': ('d1', dict(frame_ids=['a', 'b', 'c'], times=np.array([0., 1., 2.]),
+                                         w2c=np.stack([np.eye(4)[:3]] * 3), depth=np.ones((3, 4, 4)), K=np.stack([np.eye(3)] * 3)))}
+        lingbot = {'a': np.zeros(3), 'b': np.ones(3)}
+        with self.assertRaises(hybrid_place.PlacementStop) as caught:
+            hybrid_place.place_world(components, lingbot, 'CPU:0')
+        self.assertEqual(caught.exception.stop, 'root_fit_failed')
+        self.assertEqual(caught.exception.report['stop'], 'root_fit_failed')
+        self.assertIn('LingBot', caught.exception.report['reason'])
+
+    def test_place_command_uses_the_geometry_runtime(self):
+        command = steps.stage_command(Path('/r'), 'place', config='c.json')
+        self.assertEqual(command[:2], ['/r/.venv-geometry/bin/python', '/r/scripts/run_hybrid_place.py'])
 
 if __name__ == '__main__':
     unittest.main()

@@ -355,3 +355,88 @@ def refine(frames, pairs, segments, root, device):
                          odometry_rmse_median=float(np.median([r['inlier_rmse'] for r in reference])) if reference else None,
                          junction_edges=stats(junctions), loop_edges=stats(loops), segments_moved=len(moved),
                          correction_shift_max=max(shift), correction_shift_median=float(np.median(shift)))
+
+
+class PlacementStop(ValueError):
+    """Hybrid cannot place this video in one world: `stop` names the case, `report` is kept as evidence."""
+
+    def __init__(self, stop, report):
+        super().__init__(report['reason']); self.stop = stop; self.report = report
+
+
+def place_world(components, lingbot, device):
+    """Place every camera group on the LingBot path and refine: (report, poses) for one world.
+
+    `components`: load_components(); `lingbot`: lingbot_centres(); `device`: Open3D device for ICP.
+    Raises PlacementStop when the root group does not fit the path or the placement stays inconsistent with no group
+    left to demote."""
+    groups = shared_camera_groups(components)  # components sharing validated cameras are placed as one body
+
+    def run(include, overrides=None, exclude=()):
+        placed, frames = place(components, lingbot, groups, include, overrides, exclude)
+        depth, K, w2c, labels = frames['depth'], frames['K'], frames['w2c'], frames['labels']
+        valid = np.where(np.isfinite(depth) & (depth > 0), depth, np.nan)
+        median_depth = np.nanmedian(valid.reshape(len(depth), -1), axis=1)
+        pairs = find_revisits(K, w2c, median_depth)
+        before = measure(depth, K, w2c, pairs, labels)
+        segments = split_segments(np.stack([centre(E) for E in w2c]), labels, median_depth)
+        refined, edges = w2c, edges_without_revisits(placed, frames)
+        if pairs:  # revisits set the ICP distance
+            refined, edges = refine(frames, pairs, segments, placed['root'], device)
+            edges['device'] = device
+        return placed, frames, pairs, before, segments, refined, edges
+
+    # Second chance: residual-rejected components join the refinement; those whose junctions do not reach the
+    # accepted components' junction agreement are dropped and the run is repeated without them.
+    try:
+        initial = place_components(lingbot, {cid: {f: centre(E) for f, E in zip(d['frame_ids'], d['w2c'])}
+                                              for cid, (_, d) in components.items()}, groups)
+    except ValueError as exc:
+        raise PlacementStop('root_fit_failed', dict(stop='root_fit_failed', reason=str(exc))) from exc
+    candidates = sorted({initial['group'][cid] for cid in initial['candidates']})
+    overrides, registration = {}, {}
+    if candidates:  # LingBot misplaces a rejected component by more than ICP reaches: register it globally first
+        overrides, registration = global_placement(components, lingbot, groups, candidates, device)
+    placed, frames, pairs, before, segments, refined, edges = run(candidates, overrides)
+    verdicts = candidate_verdicts(frames, refined, frames['labels'], candidates) if candidates else {}
+    for cid in verdicts:
+        verdicts[cid]['global'] = registration.get(cid)
+    passed = [c for c in candidates if verdicts[c]['accepted']]
+    if passed != candidates:
+        placed, frames, pairs, before, segments, refined, edges = run(passed, overrides)
+    # Continuity: a group the camera would have to jump to stays separate, and the rest is refined again without it.
+    broken = []
+    while found := discontinuous_groups(frames['times'], [centre(E) for E in frames['w2c']], [centre(E) for E in refined],
+                                        frames['labels'], placed['root']):
+        broken += found
+        placed, frames, pairs, before, segments, refined, edges = run(passed, overrides, broken)
+    labels = frames['labels']
+    after = measure(frames['depth'], frames['K'], refined, pairs, labels)
+    # Never separate: when the run-level gate fails, the group whose junctions agree least becomes bridges (its frames
+    # are carried by the LingBot path) and placement reruns. The root alone has no junctions, so this ends in one world.
+    demoted = []
+    while not placement_consistent(after) and (worst := worst_junction_group(frames, refined, labels, placed['root'])):
+        demoted.append(worst)
+        placed, frames, pairs, before, segments, refined, edges = run(passed, overrides, broken + demoted)
+        labels = frames['labels']
+        after = measure(frames['depth'], frames['K'], refined, pairs, labels)
+    accepted = [c for c in placed['accepted'] + [c for c in placed['candidates'] if placed['group'][c] in passed]
+                if placed['group'][c] not in broken + demoted]
+    rejected = {c: r for c, r in placed['rejected'].items() if placed['group'][c] not in passed}
+    rejected.update({c: 'discontinuous' for c, g in placed['group'].items() if g in broken})
+    rejected.update({c: 'junction' for c, g in placed['group'].items() if g in demoted})
+    total = sum(len(d['frame_ids']) for _, d in components.values())
+    report = dict(depth_runs={cid: run_id for cid, (run_id, _) in components.items()},
+                  placement=dict(root=placed['root'], accepted=accepted, rejected=rejected, groups=placed['group'],
+                                 fit=placed['fit'], second_chance=verdicts),
+                  frames_placed=len(frames['frame_ids']), frames_total=total, revisit_pairs=len(pairs),
+                  cross_component_pairs=sum(labels[i] != labels[j] for i, j in pairs),
+                  edges=edges, before=before, after=after, placement_consistent=placement_consistent(after),
+                  continuity_speed=max_group_speed(frames['times'], [centre(E) for E in frames['w2c']], labels))
+    if not report['placement_consistent']:  # report kept as evidence; no poses, so no later stage can use them
+        reason = (f'Placement inconsistent: junction agreement {after["junction"]["within_5pct"]:.1%} below '
+                  f'{JUNCTION_FRACTION:.0%} of consecutive frames ({after["sequence"]["gap1"]["within_5pct"]:.1%})')
+        raise PlacementStop('placement_inconsistent', dict(report, stop='placement_inconsistent', reason=reason))
+    poses = dict(frame_ids=np.array(frames['frame_ids']), w2c_refined=refined, depth_scale=frames['scale'],
+                 component=frames['component'], segment=segments)
+    return report, poses
