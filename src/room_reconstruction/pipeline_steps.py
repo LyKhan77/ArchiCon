@@ -150,6 +150,7 @@ def annotation_config(frames):
 
 def stage_command(root, stage, **params):
     scripts = dict(audit=('.venv', 'audit_video.py'), camera=('.venv', 'reconstruct_full_cameras.py'),
+                   trajectory=('.venv-lingbot', 'run_hybrid_trajectory.py'),
                    loop_pairs=('.venv', 'loop_pairs.py'),
                    depth=('.venv-inference', 'run_full_depth.py'),
                    surface=('.venv-geometry', 'build_full_surface.py'),

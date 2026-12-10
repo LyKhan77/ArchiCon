@@ -443,6 +443,8 @@ class PipelineStepsTests(unittest.TestCase):
         self.assertIn('@RUN_ID@', command)
         self.assertEqual(steps.stage_command(root, 'surface', depth_run='d', camera_component='outputs/c',
                          annotations='outputs/j/a.json')[0], '/work/.venv-geometry/bin/python')
+        self.assertEqual(steps.stage_command(root, 'trajectory', audit_run='A', config='c.yaml')[0],
+                         str(root / '.venv-lingbot/bin/python'))
 
     def test_depth_cli_accepts_machine_config(self):
         import sys

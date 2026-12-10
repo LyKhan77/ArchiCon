@@ -31,3 +31,11 @@ models:
     weights_bytes: 541518028
     role: permissive_small_baseline
     license: Apache-2.0
+  lingbot_map_v1:
+    model_id: robbyant/lingbot-map
+    revision: e8984048a940fbdfa19909f8cc0c0ad834c1ee5a
+    file: lingbot-map-long.pt
+    weights_bytes: 4632303465
+    sha256: 832bc82cbae0bc9bbe946ef5ee1f7226abd8c0e183ccf8beddbb3d133576f409
+    role: hybrid_trajectory
+    license: Apache-2.0

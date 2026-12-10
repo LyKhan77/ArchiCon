@@ -17,7 +17,7 @@ def input_size(width, height, rotate=False):
 
 
 def unrotate(arrays, rotated_width):
-    """Poses and intrinsics of 90-degree clockwise rotated frames back in the portrait frame (as lingbot_pilot.unrotate):
+    """Poses and intrinsics of 90-degree clockwise rotated frames back in the portrait frame (as the v1 pilot did):
     rotated camera axes x' = -y, y' = x, z' = z; rotated pixel (u', v') = (H-1-v, u), H = rotated_width."""
     import numpy as np
     K = np.asarray(arrays['intrinsic'], float); original = np.zeros_like(K)
@@ -76,6 +76,18 @@ def next_attempt(attempt):
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def workspace(name, *, exists=True):
+    path = (ROOT / name).resolve()
+    if not path.is_relative_to(ROOT) or path.exists() != exists:
+        raise ValueError(('Missing ' if exists else 'Refusing to overwrite ') + name)
+    return path
+
+
+def memory_fraction(budget_gib, total_bytes):
+    """Share of the device the PyTorch allocator may reserve: the GPU budget, never more than the whole device."""
+    return min(1.0, budget_gib * 1024 ** 3 / total_bytes)
 REPO = 'robbyant/lingbot-map-v2-base-streaming'
 REVISION = 'b089a8a9a0899aadfcff2a632effd4abe78913aa'  # 2026-12-02; load_model verifies the SHA-256 in config.json
 
@@ -92,8 +104,7 @@ def infer(args):
     import sys
     import time
     import numpy as np
-    sys.path.insert(0, str(ROOT / 'scripts'))
-    from lingbot_pilot import memory_fraction, workspace  # also puts src/ on the path
+    sys.path.insert(0, str(ROOT / 'src'))
     from room_reconstruction.resources import start_host_memory_watchdog
     start_host_memory_watchdog()  # outside the pipeline runner: same host RAM guard
     if not args.gpu.startswith('GPU-'):
