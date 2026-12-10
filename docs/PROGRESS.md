@@ -1,5 +1,43 @@
 # Progres eksekusi — 26 Oktober 2026
 
+### Hybrid pipeline validation — 10 December 2026
+
+Fresh end-to-end runs of the shipped `configs/pipeline.yaml` on branch `feat/hybrid-pipeline`. Every job ended in one component `world` and a delivery; quality review is pending with the user. "Experiment" is the approved or latest scaffold attempt of the same video (lantai2 `phase3-012`, workshop `phase3-005`, lantai3 `phase3-013`).
+
+| | lantai2 | workshop | lantai3 | long video |
+|---|---|---|---|---|
+| Job | `hyb-lantai2-e2` | `hyb-workshop-sc1` | `hyb-lantai3-pt1` | `hyb-lantai3-panjang` |
+| Frames | 381 | 167 | 306 | 654 |
+| Placed by COLMAP (experiment) | 259 (362) | 147 (148) | 279 (283) | 124 |
+| Path breaks (experiment) | 4 (4) | 0 (1) | 4 (0) | 6 |
+| Unverified pixel share (experiment) | 27.0% (0%) | 3.7% (2.5%) | 1.4% (0.6%) | 58.8% |
+| Path-only frames (pose-only + low-detail) | 11 | 3 | 0 | 95 |
+| Stacking (experiment) | 0.5% (5.4%) | 0.2% (0.2%) | 0.4% (0.4%) | 10.4% |
+| Floaters p90 (experiment) | 0.54 (0.51) | 0.20 (0.13) | 0.10 (0.09) | 0.15 |
+| Top-down coverage (experiment) | 0.305 (0.296) | 0.205 (0.199) | 0.347 (0.340) | 0.320 |
+| Viewer triangles (experiment) | 2.78 M (2.82 M) | 1.65 M (1.77 M) | 2.77 M (3.09 M) | 2.89 M |
+| HTML | 77.0 MB | 48.1 MB | 77.1 MB | 82.3 MB |
+| S02T keyframe interval | 16 | 8 | 8 | 16 |
+| S02T peak RSS / GPU | 5.30 / 13.91 GiB | 5.26 / 9.22 GiB | 5.30 / 12.97 GiB | 5.31 / 13.91 GiB |
+| S06H_fuse peak RSS / GPU | 4.63 / 4.72 GiB | 2.20 / 1.13 GiB | 4.73 / 5.66 GiB | 5.46 / 5.66 GiB |
+
+- **Runner limits** (6 GiB RSS, 14 GiB GPU) were not changed.
+- **lantai2** differs most. The approved experiment used a special camera run (loop detection + quadratic overlap) with one 362-frame component; the shipped camera stage splits the video at 55–57 s (259 + 103 frames). The first part fails the junction gate and is carried by the LingBot path alone.
+- **The long video** is delivered with its limits named, as designed, but is poor: COLMAP registers 479 of 654 frames in 20 fragments, only 124 frames are placed, 59% of the fused pixels are unverified and 10% of the surface is stacked. Re-recording stays the advice.
+- **Determinism.** Placement was run three times on the same inputs for lantai2, lantai3 and the long video: the accepted and rejected groups are the same every time. Poses are identical on lantai2 and the long video and differ by at most 0.009 units on lantai3, below one TSDF voxel (0.013).
+
+**Bugs the runs found, all fixed with the limits unchanged:**
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| S02T over 6 GiB RSS (lantai2) | PyTorch warmed about 20 unused compile processes: an 11 GiB tree around a 3.3 GiB stage | `e201f82`: workers off; depth head dropped (poses bit-identical) |
+| S02T over 6 GiB RSS (long video) | The vendor loader holds every uncropped frame, then copies them all | `9234136`: frames loaded 16 at a time |
+| S06H_fuse aborts, "No block is touched" | A frame whose pixels are all owned by other frames | `eb61ebd`: the frame is skipped |
+| S06H_fuse CUDA out of memory | Growing the TSDF grid holds several copies; Open3D 0.19 also crashes extracting more than 262,144 blocks | `09ea2a9`: full-size grid; voxels 25% larger until the mesh fits |
+| S06H_fuse over 6 GiB RSS (long video) | Depth and colour of 530 bridges kept through the mesh checks | `58b19e9`: released once the mesh is built |
+
+**Open observation.** The GPU mesh extraction (`weight_threshold=1.0`) drops surfaces seen by only one frame, in the approved tours too. Not changed: lowering it may fill holes but add floaters.
+
 ### LingBot-Map v2 alone, and closing the v2 path — 7 December 2026
 
 **User request.** Test LingBot-Map v2 without COLMAP and without DA3: v2 poses, v2 depth, nothing else.
