@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from .hybrid_tour import BUDGET
 from .pipeline_state import atomic_json,workspace_path
 from .provenance import sha256_file
 from .pipeline_layout import resolve_run_dir,validate_job_id
@@ -26,6 +27,11 @@ def verify_bundle(root,bundle,*,input_sha256):
             references.extend(global_info['component'][key] for key in ('mesh', 'cameras', 'render_manifest'))
         if any(name not in names or not Path(name).parts or Path(name).parts[0] != 'outputs' for name in references):
             raise ValueError('Global artifact reference is not in verified output inventory')
+    world = bundle.get('hybrid')
+    if world:
+        references = [world['component'][key] for key in ('mesh', 'cameras', 'render_manifest')] + [world['report']]
+        if any(name not in names or not Path(name).parts or Path(name).parts[0] != 'outputs' for name in references):
+            raise ValueError('World artifact reference is not in verified output inventory')
     return bundle
 
 
@@ -45,7 +51,22 @@ def make_delivery(root,job_dir,bundle,*,delivery_root='end_product'):
     while (base/f'v{number:03d}').exists():number+=1
     delivery=base/f'v{number:03d}';delivery.mkdir()
     export=resolve_run_dir(root,bundle['tour_run']);data=json.loads((export/'tour-data.json').read_text())
-    for component in bundle['components']:
+    def denah(identifier,info):
+        name=info['floorplan'].get('svg_file')
+        if name and (export/name).is_file():_copy(workspace_path(export,name),delivery/'denah'/f'{identifier}.svg')
+        image=export/(identifier+'-floorplan.png')
+        if image.is_file():_copy(image,delivery/'denah'/f'{identifier}.png')
+        topdown=export/(identifier+'-topdown.png')
+        if topdown.is_file():_copy(topdown,delivery/'denah'/f'{identifier}-topdown.png')
+    world=bundle.get('hybrid')
+    if world:
+        # One fused world: per-component meshes and denah stay in their stage attempts as evidence.
+        info=next((x for x in data['components'] if x['id']=='world'),None)
+        if info is None:raise ValueError('Fused world missing from tour')
+        _copy(workspace_path(root,world['component']['mesh']),delivery/'mesh/world.glb')
+        denah('world',info)
+        _copy(workspace_path(root,world['report']),delivery/'reports/hybrid-fusion.json')
+    for component in ([] if world else bundle['components']):
         identifier=component['id']
         if '/' in identifier or '\\' in identifier or identifier in ('.','..'):raise ValueError('Unsafe component ID')
         _copy(workspace_path(root,component['mesh']),delivery/'mesh'/f'{identifier}.glb')
@@ -54,13 +75,7 @@ def make_delivery(root,job_dir,bundle,*,delivery_root='end_product'):
             grouped = bundle.get('global_architecture', {}).get('aligned_components', [])
             if identifier not in grouped: raise ValueError('Local component missing from tour and global group')
             continue
-        for key in ('svg_file',):
-            name=info['floorplan'].get(key)
-            if name and (export/name).is_file():_copy(workspace_path(export,name),delivery/'denah'/f'{identifier}.svg')
-        image=export/(identifier+'-floorplan.png')
-        if image.is_file():_copy(image,delivery/'denah'/f'{identifier}.png')
-        topdown=export/(identifier+'-topdown.png')
-        if topdown.is_file():_copy(topdown,delivery/'denah'/f'{identifier}-topdown.png')
+        denah(identifier,info)
     global_info = bundle.get('global_architecture')
     if global_info:
         _copy(workspace_path(root, global_info['alignment']), delivery/'reports/global-alignment.json')
@@ -76,6 +91,8 @@ def make_delivery(root,job_dir,bundle,*,delivery_root='end_product'):
                            '--output',str(delivery/'room_tour/index.html')],cwd=root,capture_output=True,text=True,check=False)
     # Parent directory is intentionally created explicitly; builder refuses output overwrite.
     if result.returncode:raise RuntimeError('HTML packaging failed: '+result.stderr[-1800:])
+    size=(delivery/'room_tour/index.html').stat().st_size if world else 0
+    if size>BUDGET:raise RuntimeError(f'HTML room tour melebihi 100 MB: {size/1024**2:.0f} MB')
     atomic_json(delivery/'reports/coverage.json',dict(bundle['coverage'],scope=bundle.get('scope')))
     atomic_json(delivery/'reports/component-failures.json',bundle.get('failed_components',[]))
     atomic_json(delivery/'calibration.json',dict(schema_version=1,scale_status='relative',components=[]))
@@ -83,17 +100,21 @@ def make_delivery(root,job_dir,bundle,*,delivery_root='end_product'):
 
 
 def review_packet(root,job_dir,bundle,delivery,round_number=0,candidates=None):
-    root=Path(root).resolve();qa=list(bundle.get('qa',[]))
+    root=Path(root).resolve();world=bundle.get('hybrid');qa=([world['overview']] if world else [])+list(bundle.get('qa',[]))
     # Include product views after source/render evidence; all paths must be actual bundle or QA outputs.
     for path in delivery.rglob('*.png'):qa.append(str(path.relative_to(root)))
     qa=list(dict.fromkeys(qa))
     for path in qa:workspace_path(root,path)
-    return dict(schema_version=1,job_id=bundle['job_id'],scope=bundle.get('scope'),review_round=round_number,
-      component_ids=[x['id'] for x in bundle['components']],coverage=bundle['coverage'],scale_status='relative',
+    joined=('One world joined along the LingBot path; path breaks and low-detail ranges are named in the tour.' if world
+            else 'Separate components are not spatially aligned.')
+    packet=dict(schema_version=1,job_id=bundle['job_id'],scope=bundle.get('scope'),review_round=round_number,
+      component_ids=['world'] if world else [x['id'] for x in bundle['components']],coverage=bundle['coverage'],scale_status='relative',
       failed_components=bundle.get('failed_components',[]),component_evidence=bundle.get('qa_component_evidence',{}),
       evidence=qa,delivery=str(delivery.relative_to(root)),candidate_ids=['baseline',*(candidates or {}).keys()],candidates=candidates or {},
-      limitations=['Relative units; no measured reference.','Separate components are not spatially aligned.',
+      limitations=['Relative units; no measured reference.',joined,
                   'Temporal/frame coverage is not complete interior surface coverage.','Mild holes tolerated; missing observed areas must be reported.'])
+    if world:packet['hybrid_qa']=world['qa']
+    return packet
 
 
 def finalize_delivery(root,delivery,bundle,review,review_dir,*,pending=False):
@@ -112,7 +133,9 @@ def finalize_delivery(root,delivery,bundle,review,review_dir,*,pending=False):
       f'Scope: {scope_label}.\n\nBuka [room tour](room_tour/index.html) di browser; HTML offline.\n\n'
       'Mesh detail: `mesh/`. Denah draft: `denah/`. Cakupan/review: `reports/`.\n\n'
       f'Review: {state}. Kualitas: {quality}. Skala: relatif; belum ada ukuran nyata.\n\n'
-      'Komponen tetap terpisah. Denah irisan belum merupakan denah arsitektur final; furnitur dapat muncul sebagai garis. '
+      +('Satu dunia: semua area video disatukan sepanjang lintasan LingBot. Batas dan bagian tanpa geometri: '
+        '`reports/hybrid-fusion.json` dan daftar keterbatasan di HTML. ' if bundle.get('hybrid') else 'Komponen tetap terpisah. ')
+      +'Denah irisan belum merupakan denah arsitektur final; furnitur dapat muncul sebagai garis. '
       'Kalibrasi ukuran pada HTML memerlukan jarak nyata dan tidak menjamin distorsi geometri telah tervalidasi.\n')
     if bundle.get('global_architecture'):
         info = bundle['global_architecture']
@@ -130,6 +153,7 @@ def finalize_delivery(root,delivery,bundle,review,review_dir,*,pending=False):
     if bundle.get('global_architecture'):
         info = bundle['global_architecture']
         manifest['global_architecture'] = {key: info[key] for key in ('status', 'aligned_components', 'fallback_components')}
+    if bundle.get('hybrid'):manifest['hybrid']=bundle['hybrid']['qa']
     with (delivery/'manifest.json').open('x') as stream:json.dump(manifest,stream,indent=2,allow_nan=False)
     atomic_json(delivery.parent/'latest.json',dict(delivery=delivery.name,review_status=state,quality_status=quality))
     return manifest

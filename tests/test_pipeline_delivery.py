@@ -3,7 +3,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from room_reconstruction.pipeline_delivery import verify_bundle,finalize_delivery,clone_delivery,make_delivery
+from room_reconstruction import pipeline_delivery
+from room_reconstruction.pipeline_delivery import verify_bundle,finalize_delivery,clone_delivery,make_delivery,review_packet
 from unittest.mock import patch
 from room_reconstruction.provenance import sha256_file
 
@@ -97,5 +98,83 @@ class DeliveryTests(unittest.TestCase):
             self.assertEqual(m['review_status'],'unavailable');self.assertEqual(m['quality_status'],'unassessed')
             with self.assertRaises(FileExistsError):finalize_delivery(root,p,bundle,None,None)
 
+
+
+def hybrid_fixture(root):
+    """Tour run with the one fused world, its fuse run and a bundle naming both."""
+    export = root/'outputs/tour'; export.mkdir(parents=True)
+    (export/'tour-data.json').write_text(json.dumps(dict(components=[dict(id='world', floorplan=dict(
+        svg_file='world-floorplan.svg', topdown_file='world-topdown.png'))])))
+    (export/'world-floorplan.svg').write_text('<svg/>'); (export/'world-floorplan.png').write_bytes(b'plan')
+    (export/'world-topdown.png').write_bytes(b'map')
+    fuse = root/'outputs/fuse'; fuse.mkdir(parents=True)
+    for name, data in (('world.glb', b'fused world'), ('report.json', b'{"stage": "hybrid_fusion"}'), ('overview.png', b'png'),
+                       ('render-manifest.json', b'{}')):
+        (fuse/name).write_bytes(data)
+    (fuse/'undistorted').mkdir(); (fuse/'undistorted/cameras.json').write_text('{}')
+    local = root/'outputs/render/room-full.glb'; local.parent.mkdir(parents=True); local.write_bytes(b'local area')
+    (root/'outputs/render/overview.png').write_bytes(b'local png')
+    rel = lambda p: str(p.relative_to(root))
+    world = dict(id='world', name='Satu dunia', source_component_ids=['main'], mesh=rel(fuse/'world.glb'),
+                 cameras=rel(fuse/'undistorted/cameras.json'), render_manifest=rel(fuse/'render-manifest.json'))
+    bundle = dict(schema_version=1, job_id='job', input_sha256='video', tour_run='tour', components=[dict(id='main', mesh=rel(local))],
+                  coverage=dict(attempted=4, processed=3, gaps=['f3']), qa=[rel(root/'outputs/render/overview.png')],
+                  hybrid=dict(component=world, report=rel(fuse/'report.json'), overview=rel(fuse/'overview.png'),
+                              qa=dict(path_breaks=1, low_detail_frames=0, unverified_share=.02, stacking=.01, floaters_p90=.03,
+                                      demoted=[])))
+    bundle['artifacts'] = [dict(file=rel(p), sha256=sha256_file(p), size_bytes=p.stat().st_size)
+                           for p in [fuse/'world.glb', fuse/'report.json', fuse/'overview.png', fuse/'render-manifest.json',
+                                     fuse/'undistorted/cameras.json', local]]
+    return bundle
+
+
+def built(size):
+    def run(argv, **kwargs):
+        output = Path(argv[argv.index('--output') + 1]); output.write_bytes(b'x' * size)
+        return unittest.mock.Mock(returncode=0)
+    return run
+
+
+class HybridDeliveryTests(unittest.TestCase):
+    def test_hybrid_delivery_ships_only_the_world(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve(); bundle = hybrid_fixture(root)
+            with patch('room_reconstruction.pipeline_delivery.subprocess.run', side_effect=built(100)):
+                delivery = make_delivery(root, root/'outputs/jobs/job', bundle)
+            self.assertTrue((delivery/'mesh/world.glb').is_file())
+            self.assertEqual(sorted(p.name for p in (delivery/'mesh').iterdir()), ['world.glb'])
+            self.assertTrue((delivery/'reports/hybrid-fusion.json').is_file())
+            self.assertEqual(sorted(p.name for p in (delivery/'denah').iterdir()), ['world-topdown.png', 'world.png', 'world.svg'])
+            manifest = finalize_delivery(root, delivery, bundle, None, None, pending=True)
+            self.assertEqual(manifest['hybrid'], bundle['hybrid']['qa'])
+            readme = (delivery/'README.md').read_text()
+            self.assertIn('Satu dunia', readme); self.assertNotIn('Komponen tetap terpisah', readme)
+
+    def test_html_over_budget_is_refused(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve(); bundle = hybrid_fixture(root)
+            with patch.object(pipeline_delivery, 'BUDGET', 10), \
+                    patch('room_reconstruction.pipeline_delivery.subprocess.run', side_effect=built(100)):
+                with self.assertRaisesRegex(RuntimeError, '100 MB'):
+                    make_delivery(root, root/'outputs/jobs/job', bundle)
+
+    def test_review_packet_carries_world_qa_and_render(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve(); bundle = hybrid_fixture(root)
+            with patch('room_reconstruction.pipeline_delivery.subprocess.run', side_effect=built(100)):
+                delivery = make_delivery(root, root/'outputs/jobs/job', bundle)
+            packet = review_packet(root, root/'outputs/jobs/job', bundle, delivery)
+            self.assertEqual(packet['component_ids'], ['world'])
+            self.assertEqual(packet['hybrid_qa']['path_breaks'], 1)
+            self.assertEqual(packet['evidence'][0], bundle['hybrid']['overview'])
+            self.assertNotIn('Separate components are not spatially aligned.', packet['limitations'])
+
+    def test_world_references_must_be_part_of_verified_artifact_inventory(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve(); bundle = hybrid_fixture(root)
+            verify_bundle(root, bundle, input_sha256='video')
+            bundle['artifacts'] = [a for a in bundle['artifacts'] if not a['file'].endswith('report.json')]
+            with self.assertRaisesRegex(ValueError, 'World artifact'):
+                verify_bundle(root, bundle, input_sha256='video')
 
 if __name__=='__main__':unittest.main()
