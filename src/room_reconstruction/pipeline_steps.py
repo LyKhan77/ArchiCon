@@ -155,11 +155,9 @@ def stage_command(root, stage, **params):
                    place=('.venv-geometry', 'run_hybrid_place.py'),
                    bridges=('.venv-inference', 'run_hybrid_bridges.py'),
                    fuse=('.venv-geometry', 'run_hybrid_fuse.py'),
-                   loop_pairs=('.venv', 'loop_pairs.py'),
                    depth=('.venv-inference', 'run_full_depth.py'),
                    surface=('.venv-geometry', 'build_full_surface.py'),
                    render=('.venv-geometry', 'render_full_surface.py'),
-                   architecture=('.venv-geometry', 'build_global_architecture.py'),
                    tour=('.venv-geometry', 'export_room_tour.py'))
     runtime, script = scripts[stage]
     command = [str(root / runtime / 'bin/python'), str(root / 'scripts' / script), '--run-id', '@RUN_ID@']
@@ -335,15 +333,6 @@ def _sample(values, count):
     return [values[round(i * (len(values) - 1) / (count - 1))] for i in range(count)] if count > 1 else values[:count]
 
 
-def _tour_components(components, global_component=None):
-    if not global_component:
-        return components
-    merged = set(global_component['source_component_ids'])
-    if len(merged) < 2 or not merged <= {row['id'] for row in components}:
-        raise ValueError('Global tour components must reference validated local worlds')
-    return [global_component] + [row for row in components if row['id'] not in merged]
-
-
 def _bundle_files(root, audit, tour, components, selected, world):
     required = {p for p in _validate_tour(root, tour, [world['component']]) if not p.name.endswith("-sections.json")}
     required.update(world_artifacts(root, world))
@@ -412,53 +401,17 @@ def _bundle_files(root, audit, tour, components, selected, world):
     return artifacts, [str(p.relative_to(root)) for p in qa], evidence
 
 
-def _global_stage(root, job_dir, job, components, runner, common):
-    config = job_asset(root, job_dir, 'config', 'global-architecture.json')
-    inputs = sorted({_local(root, row[key], outputs=True) for row in components
-                     for key in ('mesh', 'cameras', 'render_manifest')})
-    root_id = ('main' if any(row['id'] == 'main' for row in components) else
-               min(components, key=lambda row: (-len(_json(root / row['cameras'])['frames']), row['id']))['id'])
-    _write(config, dict(schema_version=1, input_sha256=job['input_sha256'], components=components, root_component=root_id,
-        artifacts=[dict(file=str(path.relative_to(root)), sha256=sha256_file(path), size_bytes=path.stat().st_size)
-                   for path in inputs]))
-    params = dict(config=str(config.relative_to(root)))
-    run = runner.run('S06G_global', [config, *inputs], params, stage_command(root, 'architecture', **params),
-                     expected=('report.json', 'products/alignment.json', 'products/manifest.json'), **common)
-    _status(run, 'global_architecture', 'complete')
-    report = _json(run / 'report.json'); products = run / 'products'
-    manifest = _json(products / 'manifest.json')
-    if manifest.get('input_sha256') != job['input_sha256'] or manifest.get('input_hashes') != {
-            str(path.relative_to(root)): sha256_file(path) for path in inputs}:
-        raise ValueError('Global architecture input fingerprint differs')
-    paths = _artifacts(products, manifest['artifacts'])
-    if report != _json(products / 'report.json'):
-        # CLI also records the relative products subdirectory.
-        if {key: value for key, value in report.items() if key != 'products'} != _json(products / 'report.json'):
-            raise ValueError('Global architecture reports differ')
-    status, component = report['status'], report['component']
-    if status not in ('no_alignment', 'aligned_partial'):
-        raise ValueError('Unknown global alignment status')
-    if (status == 'no_alignment') != (component is None):
-        raise ValueError('Architecture mesh/status contradiction')
-    if component:
-        if component.get('id') != 'architecture' or len(report['aligned_components']) < 2:
-            raise ValueError('Global architecture requires multiple validated worlds')
-        if set(component.get('source_component_ids', [])) != set(report['aligned_components']):
-            raise ValueError('Global mesh component membership differs from alignment report')
-        for key in ('mesh', 'cameras', 'render_manifest'):
-            if _local(root, component[key], outputs=True) not in paths:
-                raise ValueError('Architecture component artifact is not hash-bound')
-    descriptor = dict(status=status, run_id=run.name, component=component,
-        root_component=report.get('root_component'),
-        aligned_components=report['aligned_components'], fallback_components=report['fallback_components'],
-        alignment=str((products / 'alignment.json').relative_to(root)))
-    paths.extend([products / 'manifest.json', run / 'status.json', run / 'report.json'])
-    artifacts = [dict(file=str(path.relative_to(root)), sha256=sha256_file(path), size_bytes=path.stat().st_size)
-                 for path in sorted(set(paths))]
-    return descriptor, artifacts
+OLD_FLOW = 'Job ini memakai alur lama (gabungan area atau cek loop). Jalankan ulang sebagai job baru.'
+
+
+def check_hybrid_processing(processing):
+    """Hybrid is the only path: S06G global alignment and the continuity loop check no longer exist."""
+    if processing.get('global_alignment') or (processing.get('continuity') or {}).get('enabled'):
+        raise ValueError(OLD_FLOW)
 
 
 def run_server(root, job_dir, job, runner):
+    check_hybrid_processing(job.get('processing', {}))
     root, job_dir = Path(root).resolve(), Path(job_dir).resolve()
     if not job_dir.is_relative_to(root / 'outputs'): raise ValueError('Job must remain within outputs')
     job_dir.mkdir(parents=True, exist_ok=True)

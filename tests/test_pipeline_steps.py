@@ -76,15 +76,6 @@ HYBRID_RUNS = {'S02T_trajectory': 'trajectory', 'S06H_place': 'place', 'S06H_bri
 
 
 class PipelineStepsTests(unittest.TestCase):
-    def test_global_tour_groups_connected_worlds_and_keeps_every_fallback(self):
-        rows = [dict(id=key) for key in ('main', 'a', 'b', 'c')]
-        global_component = dict(id='architecture', source_component_ids=['a', 'b'])
-        result = steps._tour_components(rows, global_component)
-        self.assertEqual([row['id'] for row in result], ['architecture', 'main', 'c'])
-        self.assertEqual([row['id'] for row in rows], ['main', 'a', 'b', 'c'])
-        with self.assertRaises(ValueError):
-            steps._tour_components(rows, dict(id='architecture', source_component_ids=['a', 'missing']))
-
     def test_bundle_transfers_registry_for_nested_export(self):
         from room_reconstruction.pipeline_layout import create_job_dir,reserve_run
         with TemporaryDirectory() as tmp:
@@ -542,6 +533,16 @@ class PipelineStepsTests(unittest.TestCase):
             self.assertIn(WORLD_LINES[0],config['limitations'])
             self.assertFalse(any('belum disejajarkan' in line for line in config['limitations']))
             self.assertFalse(config['viewer_divisor_explicit'])
+
+    def test_old_flow_job_is_refused_before_any_stage(self):
+        for processing in (dict(global_alignment=True), dict(continuity=dict(enabled=True))):
+            with self.subTest(processing=processing), TemporaryDirectory() as tmp:
+                root=Path(tmp).resolve();job,_=self.fixture(root)
+                runner=unittest.mock.Mock()
+                with self.assertRaisesRegex(ValueError,'Jalankan ulang sebagai job baru'):
+                    steps.run_server(root,root / 'outputs/test_job',dict(job,processing=processing),runner)
+                runner.run.assert_not_called()
+                self.assertFalse((root / 'outputs/test_job/bundle.json').exists())
 
     def test_refinement_keeps_upstream_camera_failures_in_bundle(self):
         with TemporaryDirectory() as tmp:

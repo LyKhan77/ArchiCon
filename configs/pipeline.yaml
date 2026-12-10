@@ -8,7 +8,6 @@ processing:
   matching: sequential
   overlap: 32
   loop_detection: false
-  global_alignment: true
   max_exhaustive_frames: 400
   depth_resolution: 756
   confidence_quantile: 0.02
@@ -17,16 +16,6 @@ processing:
   sdf_voxels: 8
   max_refinement_rounds: 2
   max_candidates_per_round: 2
-  # Baseline split into more than one accepted area: one CPU continuity camera attempt
-  # (seeded E2+E3 flags), then a manual loop check before depth. false restores the old flow.
-  continuity:
-    enabled: true
-    min_gap_seconds: 20
-    max_pairs: 8
-    overlap: 32
-    min_model_size: 10
-    fixed_intrinsics_from: component_000
-    vocab_tree_path: models/colmap/vocab_tree_faiss_flickr100K_words256K.bin
 review:
   provider: manual
   required: true

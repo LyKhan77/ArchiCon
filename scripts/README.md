@@ -62,7 +62,10 @@ Full-video entrypoints:
 | `run_full_depth.py --camera-component outputs/RUN/components/ID --run-id NAME` | Variable-N component, max16view/stride12, endpoint coverage, actual alignment capture; --max-windows partial bukan complete |
 | `build_full_surface.py --depth-run DEPTH --camera-component PATH --annotations FILE --run-id NAME` | Current-grid semantic boxes + spatial/MV filtering, coverage/strict comparison, shared unit-relative parameters; exclusive-create checkpoint |
 | `render_full_surface.py --surface-run SURFACE --run-id NAME` | Seluruh accepted component poses dirender sebagai triangle, per-frame PNG,2fps MP4,overview dan display-only GLB |
-| `build_global_architecture.py --config outputs/PATH/global-architecture.json --run-id NAME` | CPU-only S06G; checksum kamera/mesh/render, Sim(3) shared-frame validation, opsional architecture GLB dan laporan fallback. `no_alignment` tidak membuat mesh palsu |
+| `run_hybrid_trajectory.py --audit-run AUDIT --config MACHINE --run-id NAME` | S02T, `.venv-lingbot`: lintasan LingBot-Map v1 untuk semua frame audit; interval keyframe 8, lalu 16 saat OOM; lewat 16 berhenti `trajectory_too_long` |
+| `run_hybrid_place.py --config hybrid-place.json --run-id NAME` | S06H_place, `.venv-geometry`: grup kamera COLMAP ditempatkan pada lintasan LingBot, ICP + pose graph; berhenti `root_fit_failed` / `placement_inconsistent` |
+| `run_hybrid_bridges.py --config hybrid-bridges.json --run-id NAME` | S06H_bridges, `.venv-inference`: depth DA3 untuk frame bridge; tanpa bridge DA3 tidak dimuat |
+| `run_hybrid_fuse.py --config hybrid-fuse.json --run-id NAME` | S06H_fuse, `.venv-geometry`: fusi kepemilikan + GPU TSDF menjadi satu dunia (`world.glb`, kamera, render manifest, `overview.png`) |
 
 `full_take.prepare_component` menolak extreme trajectory centers sebelum inference.
 Pose gagal dipulihkan lewat query-only fixed-mapPnP bila strict gate lolos; tidak

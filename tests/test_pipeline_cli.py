@@ -38,6 +38,26 @@ class PipelineCLITests(unittest.TestCase):
             self.assertEqual(job['machine_config'],'outputs/jobs/fresh_job/config/machine.yaml')
             with self.assertRaises(FileExistsError):register_job(root,video,'fresh_job',config,profile,ssh_target='user@server')
 
+    def test_register_refuses_a_profile_with_the_old_flow(self):
+        for processing in (dict(global_alignment=True), dict(continuity=dict(enabled=True))):
+            with self.subTest(processing=processing), TemporaryDirectory() as temporary:
+                root=Path(temporary).resolve();(root/'configs').mkdir();(root/'raw_videos').mkdir()
+                video=root/'raw_videos/new.MOV';video.write_bytes(b'new capture')
+                config=root/'configs/machine.yaml';config.write_text(yaml.safe_dump(dict(profile='server',paths=dict(project_root='/srv'),compute={})))
+                profile=root/'configs/pipeline.yaml';profile.write_text(yaml.safe_dump(dict(processing=processing,review={'required':True})))
+                with self.assertRaisesRegex(ValueError,'Jalankan ulang'):
+                    register_job(root,video,'new_job',config,profile,ssh_target='user@server')
+                self.assertFalse((root/'outputs/jobs/new_job').exists())
+
+    def test_plan_lists_hybrid_stages_and_no_global_alignment(self):
+        plan=describe_plan(dict(job_id='j',input_sha256='a'*64,transport={'mode':'local'}))
+        self.assertIn('S02T',plan);self.assertIn('S06H',plan);self.assertNotIn('S06G',plan)
+
+    def test_loop_check_action_is_gone(self):
+        with TemporaryDirectory() as temporary, patch('sys.stderr'):
+            with self.assertRaises(SystemExit):
+                main(Path(temporary),['loop-check','--job-id','x','--decision','approved'])
+
     def _repackage_job(self, root, **status):
         directory = root / 'outputs/jobs/job'; directory.mkdir(parents=True)
         job = dict(job_id='job', layout_version=2, delivery_root='end_product', input_sha256='a' * 64)

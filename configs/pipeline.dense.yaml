@@ -8,7 +8,6 @@ processing:
   max_image_size: 1600
   max_features: 8192
   loop_detection: false
-  global_alignment: true
   depth_resolution: 756
   confidence_quantile: 0.02
   voxel_divisor: 120

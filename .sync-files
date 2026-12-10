@@ -24,7 +24,6 @@ scripts/audit_video.py
 scripts/import_legacy.py
 scripts/reconstruct_cameras.py
 scripts/localize_validation.py
-scripts/loop_pairs.py
 scripts/smoke_da3.py
 src/room_reconstruction/__init__.py
 src/room_reconstruction/provenance.py
@@ -36,7 +35,6 @@ src/room_reconstruction/capture_quality.py
 src/room_reconstruction/camera_metrics.py
 src/room_reconstruction/poses.py
 src/room_reconstruction/localization.py
-src/room_reconstruction/loop_pairs.py
 src/room_reconstruction/demo_data.py
 src/room_reconstruction/demo_render.py
 src/room_reconstruction/depth_da3.py
@@ -133,11 +131,8 @@ src/room_reconstruction/pipeline_delivery.py
 src/room_reconstruction/pipeline_cli.py
 scripts/pipeline_worker.py
 scripts/run_pipeline.py
-scripts/build_global_architecture.py
 src/room_reconstruction/alignment.py
-src/room_reconstruction/global_architecture.py
 tests/test_alignment.py
-tests/test_global_architecture.py
 tests/test_pipeline_state.py
 tests/test_pipeline_steps.py
 tests/test_pipeline_review.py
@@ -146,7 +141,6 @@ tests/test_pipeline_cli.py
 web/tour/calibration.js
 web/tour/calibration.test.mjs
 src/room_reconstruction/pipeline_cameras.py
-src/room_reconstruction/pipeline_continuity.py
 tests/test_pipeline_cameras.py
 schemas/agent-review.schema.json
 src/room_reconstruction/pipeline_layout.py
