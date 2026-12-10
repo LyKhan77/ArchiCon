@@ -15,6 +15,9 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
+# Before torch loads: the vendor loop imports torch._inductor, which warms ~20 compile processes the stage never uses
+# (no torch.compile here); the runner counts their RSS as the stage's own (11 GiB against a 6 GiB limit).
+os.environ['TORCHINDUCTOR_COMPILE_THREADS'] = '1'
 
 from room_reconstruction.hybrid_trajectory import (FIRST_INTERVAL, MAX_INTERVAL, STOP_TOO_LONG,  # noqa: E402
                                                    allocator_fraction, check_prediction_names, next_interval,
@@ -75,6 +78,9 @@ def execute(run, args):
         print(f'Peak RSS after {phase}: {rss[phase]} GiB', flush=True)
     model = demo.load_model(argparse.Namespace(**OPTIONS, model_path=path), device)
     model.aggregator = model.aggregator.to(dtype=dtype)
+    # Only the path is used. Without the depth head the poses are bit-identical (lantai2, 2026-12-10), and the vendor
+    # loop no longer keeps every frame's depth in host RAM.
+    model.depth_head = None
     rss_log('model')
     # Same preprocessing as the approved runs (demo.load_images in crop mode), on the manifest's frames in order.
     frames = load_and_preprocess_images([str(p) for p in images], mode='crop', image_size=OPTIONS['image_size'],
@@ -112,8 +118,6 @@ def execute(run, args):
     seconds = time.monotonic() - start
     peak = torch.cuda.max_memory_reserved() / 1024 ** 3
     rss_log('inference')
-    for key in ('depth', 'depth_conf', 'world_points', 'world_points_conf'):  # geometry comes from COLMAP + DA3
-        predictions.pop(key, None)
     predictions, _ = demo.postprocess(predictions, predictions['images'])
     extrinsic, intrinsic = predictions['extrinsic'].float().numpy(), predictions['intrinsic'].float().numpy()
     del predictions, frames

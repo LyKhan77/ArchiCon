@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -114,6 +115,13 @@ class StopContractTests(unittest.TestCase):
         from room_reconstruction import hybrid_trajectory
         for stop in (hybrid_trajectory.STOP_TOO_LONG, 'root_fit_failed', 'placement_inconsistent'):
             self.assertIn(stop, pipeline_hybrid.STOPS)
+
+    def test_trajectory_starts_no_torch_compile_workers(self):
+        # PyTorch warms a pool of compile processes the stage never uses; the runner counts their RSS (11 GiB) as ours.
+        with patch.dict(os.environ):
+            os.environ.pop('TORCHINDUCTOR_COMPILE_THREADS', None)
+            load_script('run_hybrid_trajectory')
+            self.assertEqual(os.environ.get('TORCHINDUCTOR_COMPILE_THREADS'), '1')
 
     def test_trajectory_oom_writes_the_stop_and_keeps_the_report(self):
         script = load_script('run_hybrid_trajectory')

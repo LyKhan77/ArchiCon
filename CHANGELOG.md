@@ -8,7 +8,7 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 
 - **Hybrid is the only pipeline path** (user decision 2026-12-08). Every new job ends in one fused world per video: COLMAP + DA3 give the geometry, LingBot-Map v1 only joins the components.
 - **New stages.**
-  - `S02T_trajectory` (`.venv-lingbot`, GPU) right after the audit: one LingBot pose per audited frame. Keyframe interval 8, then 16 on CUDA OOM. The allocator cap is 14 GiB minus the measured CUDA context, so the runner limits (14 GiB GPU, 6 GiB RSS) stay unchanged.
+  - `S02T_trajectory` (`.venv-lingbot`, GPU) right after the audit: one LingBot pose per audited frame. Keyframe interval 8, then 16 on CUDA OOM. The allocator cap is 14 GiB minus the measured CUDA context, so the runner limits (14 GiB GPU, 6 GiB RSS) stay unchanged. PyTorch's idle compile workers are switched off and the depth head is dropped (bit-identical poses), so host RSS stays near 3.6 GiB for 381 frames.
   - `S06H_place` (`.venv-geometry`): Sim3 placement on the LingBot path, ICP + pose graph, demotion of the worst-junction group.
   - `S06H_bridges` (`.venv-inference`): DA3 depth for unplaced frames on carried poses; DA3 is not loaded when every frame was placed.
   - `S06H_fuse` (`.venv-geometry`): ownership fusion + GPU TSDF into one component `world` with a fusion report and an overview render.
