@@ -159,7 +159,8 @@ class PipelineCLITests(unittest.TestCase):
             bundle=dict(schema_version=1,job_id='job',input_sha256='a'*64,components=[{'id':'main'}],
                 audit_run='audit',camera_run='camera',tour_run='tour',artifacts=[],qa=['qa.png'],
                 qa_component_evidence={'main':{'complete':True}},coverage={'attempted':3,'processed':3,'gaps':[]},
-                trajectory_run='trajectory',hybrid=dict(place_run='place',bridges_run='bridges',fuse_run='fuse'))
+                trajectory_run='trajectory',hybrid=dict(place_run='place',bridges_run='bridges',fuse_run='fuse',overview='qa.png',
+                    qa=dict(path_breaks=0,low_detail_frames=0,unverified_share=0.,stacking=.01,floaters_p90=.02,demoted=[])))
             bundle['failed_components']=[dict(id='small_rejected_map',stage='S03_camera',reason='Too few observations')]
             atomic_json(directory/'review-bundle.json',bundle)
             finalize_delivery(root,product,bundle,None,None,pending=True)
@@ -168,7 +169,7 @@ class PipelineCLITests(unittest.TestCase):
             atomic_json(directory/'job-status.json',dict(execution_status='completed',review_status='pending',review_input=str(location.relative_to(root))))
             result=dict(schema_version=1,job_id='job',review_round=0,review_input_sha256=indexed['review_input_sha256'],
                 decision='refine',quality_status='unassessed',summary='Compare wall surfaces',
-                findings=[dict(id='F1',severity='minor',component_id='main',time_range_seconds=[0,1],evidence=['qa.png'],
+                findings=[dict(id='F1',severity='minor',component_id='world',time_range_seconds=[0,1],evidence=['qa.png'],
                     observation='Small wall holes',hypothesis='Sparse support',confidence='medium',action='compare_filter_candidates')],
                 refinement_requests=[dict(finding_id='F1',start_stage='S06',action='compare_filter_candidates')],
                 required_user_actions=[],scale_status='relative',full_room_reconstruction_complete=False,selected_candidate_id='baseline')
