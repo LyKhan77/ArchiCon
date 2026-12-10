@@ -67,6 +67,7 @@ tests/test_filtering.py
 tests/test_meshing.py
 tests/test_fuse_cli.py
 environments/geometry.requirements.txt
+environments/lingbot.requirements.txt
 scripts/run_fusion_ablation.py
 scripts/audit_mesh_holes.py
 src/room_reconstruction/mesh_audit.py

@@ -1,0 +1,13 @@
+# S02T_trajectory runtime (.venv-lingbot, Python 3.11.15): direct pins captured from the validated server runtime.
+# PyTorch wheels: --extra-index-url https://download.pytorch.org/whl/cu128
+# LingBot-Map v1 source: vendor/lingbot-map at commit 0d9b790, installed editable (pip install -e vendor/lingbot-map).
+torch==2.8.0+cu128
+torchvision==0.23.0+cu128
+numpy==2.4.6
+einops==0.8.2
+huggingface_hub==2.5.0
+safetensors==0.8.0
+opencv-python==5.1.0.95
+pillow==13.0.0
+PyYAML==6.0.4
+tqdm==4.70.1

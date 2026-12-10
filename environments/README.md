@@ -61,3 +61,11 @@ Mask orang memakai TorchVision SSDLite COCO weight resmi13,4MiB yang diunduh ke
 `a79551df90c79834bcd3bb3845ef9d966b5449a3a9b2833ae8404778ca5d65d2`.
 Tidak ada model DA3 baru diunduh. Detektor melewatkan orang kecil/occluded; anotasi
 manual per-frame ditambahkan dengan image-hash provenance.
+
+## Runtime lintasan LingBot (S02T)
+
+Server `.venv-lingbot` (Python 3.11.15) menjalankan stage `S02T_trajectory`. Pin langsung yang tervalidasi ada di
+`lingbot.requirements.txt` (PyTorch `2.8.0+cu128`); source `vendor/lingbot-map` commit `0d9b790`, bobot
+`lingbot-map-long.pt` sesuai entri `lingbot_map_v1` di `configs/models.yaml`. Attention memakai PyTorch SDPA, jadi
+FlashInfer tidak diperlukan.
+
