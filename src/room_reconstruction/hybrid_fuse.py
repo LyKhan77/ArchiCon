@@ -294,23 +294,6 @@ def own(samples, eligible, tolerance, reach):
     return kept, report
 
 
-def hole_metrics(owned, control, voxel, sdf_trunc, up, sample=300000):
-    """How much of the control surface the owned mesh still covers, and the top-down columns (4 voxels wide) it lost,
-    so holes are measured, not only stacking."""
-    from scipy.spatial import cKDTree
-    c, o = np.asarray(control.vertices), np.asarray(owned.vertices)
-    pick = np.random.default_rng(0).choice(len(c), min(sample, len(c)), replace=False)
-    distance, _ = cKDTree(o).query(c[pick])
-    x = np.cross(up, [1., 0, 0]); x /= np.linalg.norm(x); y = np.cross(up, x)
-    def columns(v):
-        return set(map(tuple, np.floor(np.c_[v @ x, v @ y] / (4 * voxel)).astype(int)))
-    before, after = columns(c), columns(o)
-    return dict(covered_within_2_voxels=round(float((distance <= 2 * voxel).mean()), 4),
-                covered_within_sdf_trunc=round(float((distance <= sdf_trunc).mean()), 4),
-                topdown_columns_lost=round(len(before - after) / max(len(before), 1), 4), column_size=4 * voxel)
-
-
-
 def _create(path, text):
     with Path(path).open('x') as stream:  # attempts are immutable
         stream.write(text)
@@ -476,16 +459,9 @@ def fuse_world(workspace, config, runs, out, device):
             mask = keep.copy(); mask[keep] = block_mask(keep.shape, (v, u), clear)[keep]
             next(row for row in bridge_rows if row['frame_id'] == fid)['integrated_pixels'] = int(mask.sum())
             yield bridge, mask
-    def control_frames():
-        for k in range(len(frames)):
-            frame = frames.load(k)
-            yield frame, frame['coverage']
-    def fused_mesh(source):
-        return fitted_voxel_mesh(lambda v: integrate_mesh_gpu(source(), device=device, **dict(tsdf, voxel_length=v)),
-                                 tsdf['voxel_length'])
-    meshes = {}
     # Only the voxels grow for a world too large for Open3D; sdf_trunc, which ownership and free space used, stays.
-    meshes['owned'], tsdf['voxel_length'] = fused_mesh(owned_frames)
+    owned, tsdf['voxel_length'] = fitted_voxel_mesh(
+        lambda v: integrate_mesh_gpu(owned_frames(), device=device, **dict(tsdf, voxel_length=v)), tsdf['voxel_length'])
     rss_log('owned mesh')
     # From here on only the placed frames' depth and the bridges' poses are needed; hundreds of bridges held ~3 GiB
     # through the mesh checks and put a 654-frame video over the runner's 6 GiB host limit.
@@ -493,33 +469,24 @@ def fuse_world(workspace, config, runs, out, device):
     voters = voters[:len(frames)]
     del samples, bridges, bridge_samples, kept, kept_samples, kept_views, decisions
     gc.collect()
-    meshes['control'] = fused_mesh(control_frames)[0]
-    rss_log('control mesh')
     cameras = []
     for k in range(len(frames)):
         with np.load(frames.files[(frames.components[k], frames.ids[k])]) as z:
             shape, K = z['depth'].shape, z['K']
         cameras.append(dict(K=K, c2w=np.linalg.inv(full(frames.w2c[k])), size=(shape[1], shape[0])))
     viewers = [dict(camera, depth=voter['depth']) for camera, voter in zip(cameras, voters)]
-    mesh_report = {}
-    for name, mesh in meshes.items():
-        vertices, triangles = np.asarray(mesh.vertices), np.asarray(mesh.triangles)
-        floaters = np.array([f if f is not None else np.nan for f in
-                             floater_fraction(vertices, triangles, viewers, tsdf['sdf_trunc'])])
-        mesh_report[name] = dict(vertices=len(vertices), triangles=len(triangles),
-                                 mean_rgb=np.asarray(mesh.vertex_colors).mean(0).round(4).tolist(),
-                                 stacking=stacking_fraction(vertices, triangles, cameras, max_distance),
-                                 floaters=dict(median=round(float(np.nanmedian(floaters)), 4),
-                                               p90=round(float(np.nanpercentile(floaters, 90)), 4),
-                                               per_camera=[round(float(f), 3) for f in floaters]))
-    up = -np.mean([camera['c2w'][:3, 1] for camera in cameras], 0); up /= np.linalg.norm(up)
-    mesh_report['owned']['holes'] = hole_metrics(meshes['owned'], meshes['control'], tsdf['voxel_length'],
-                                                 tsdf['sdf_trunc'], up)
-    del meshes['control']
+    vertices, triangles = np.asarray(owned.vertices), np.asarray(owned.triangles)
+    floaters = np.array([f if f is not None else np.nan for f in
+                         floater_fraction(vertices, triangles, viewers, tsdf['sdf_trunc'])])
+    mesh_report = dict(owned=dict(vertices=len(vertices), triangles=len(triangles),
+                                  mean_rgb=np.asarray(owned.vertex_colors).mean(0).round(4).tolist(),
+                                  stacking=stacking_fraction(vertices, triangles, cameras, max_distance),
+                                  floaters=dict(median=round(float(np.nanmedian(floaters)), 4),
+                                                p90=round(float(np.nanpercentile(floaters, 90)), 4),
+                                                per_camera=[round(float(f), 3) for f in floaters])))
     rss_log('mesh checks')
     # Tour component: GLB in the root viewer axes, root-world cameras, render manifest.
     display = np.asarray(json.loads((workspace / components[root]['render_manifest']).read_text())['world_to_viewer'], float)
-    owned = meshes['owned']
     vertices = np.asarray(owned.vertices) @ display[:3, :3].T + display[:3, 3]
     surface = trimesh.Trimesh(vertices=vertices, faces=np.asarray(owned.triangles),
                               vertex_colors=np.rint(np.asarray(owned.vertex_colors) * 255).astype(np.uint8), process=False)
@@ -586,7 +553,7 @@ def fuse_world(workspace, config, runs, out, device):
                   device=device)
     rss_log('world.glb')
     # Review render of the fused mesh, as S06R renders each component, with the fusion inputs released first.
-    del voters, viewers, meshes, root_mesh
+    del voters, viewers, root_mesh
     gc.collect()
     renderer = TriangleRenderer(np.asarray(owned.vertices), np.asarray(owned.triangles), np.asarray(owned.vertex_colors))
     world_bounds = np.array([np.asarray(owned.vertices).min(0), np.asarray(owned.vertices).max(0)])
