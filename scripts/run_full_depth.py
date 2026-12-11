@@ -31,11 +31,16 @@ def execute(run,args):
     from room_reconstruction.full_take import prepare_component,plan_windows,validate_prediction,UNITS
     from room_reconstruction.depth_pilot import select_window_frames,attach_alignment_capture,depth_agreement
     from room_reconstruction.depth_da3 import validate_snapshot
+    from room_reconstruction.sparse_scale import frame_points,frame_scale
     if np.__version__!='1.26.4':raise ValueError('Validated inference NumPy1.26.4 required')
     component=(root/args.camera_component).resolve()
     if Path(args.camera_component).is_absolute() or not component.is_relative_to(root/'outputs'):
         raise ValueError('Camera component must remain within project outputs')
     inputs=prepare_component(component);planned=plan_windows(len(inputs['frames']))
+    sparse=component/'undistorted/sparse';points={}
+    if sparse.is_dir():  # a component rebuilt without its points keeps DA3's own scale
+        import pycolmap
+        points=frame_points(pycolmap.Reconstruction(sparse),inputs['frames'])
     windows=planned[:args.max_windows] if args.max_windows else planned
     selected=select_window_frames(windows)
     for path in inputs['image_paths']:
@@ -90,14 +95,15 @@ def execute(run,args):
         directory=run/f'window_{wi:03d}';directory.mkdir();artifacts=[]
         for li,fi in enumerate(indices):
             frame=inputs['frames'][fi];path=directory/f'{frame["frame_id"]}.npz'
+            factor=frame_scale(prediction.depth[li],prediction.intrinsics[li],inputs['w2c'][fi],points.get(frame['frame_id'],np.zeros((0,3))))
             with path.open('xb') as stream:
-                np.savez_compressed(stream,depth=np.asarray(prediction.depth[li],np.float32),
+                np.savez_compressed(stream,depth=np.asarray(prediction.depth[li]/factor,np.float32),
                     conf=np.asarray(prediction.conf[li],np.float32),K=np.asarray(prediction.intrinsics[li],np.float32),
                     w2c=np.asarray(prediction.extrinsics[li],np.float32),processed_rgb=np.asarray(prediction.processed_images[li],np.uint8),
                     input_c2w=inputs['c2w'][fi],raw_predicted_w2c=raw['extrinsics'][li],
                     raw_predicted_K=raw['intrinsics'][li],raw_predicted_depth=raw['depth'][li])
             artifact=dict(frame_id=frame['frame_id'],timestamp_seconds=frame['timestamp_seconds'],
-                window_index=wi,temporal_index=fi,local_index=li,file=str(path.relative_to(run)),
+                window_index=wi,temporal_index=fi,local_index=li,depth_scale_error=factor,file=str(path.relative_to(run)),
                 sha256=sha256_file(path),size_bytes=path.stat().st_size)
             artifacts.append(artifact);records[(wi,fi)]=artifact
         centers=inputs['c2w'][indices,:3,3]
@@ -125,7 +131,8 @@ def execute(run,args):
         camera_component=manifest['camera_component'],world_scope=manifest['world_scope'],units=UNITS,
         input_frame_count=len(inputs['frames']),unique_frame_count=len(artifacts),
         planned_window_count=len(planned),completed_window_count=len(windows),raw_frame_count=sum(map(len,windows)),
-        artifacts=artifacts,windows=reports,overlap_depth_diagnostics=overlaps,checkpoint=checkpoint,
+        artifacts=artifacts,windows=reports,overlap_depth_diagnostics=overlaps,
+        depth_scale='per frame, from the COLMAP points it sees' if points else 'DA3 window alignment',checkpoint=checkpoint,
         gpu_uuid=resources['selected_gpu']['uuid'],**check_budget(torch),elapsed_seconds=time.monotonic()-start,
         geometry_accuracy_validated=False,full_pipeline_ready=False,
         limitation='Relative depth; input conditioning E/K are not an accuracy test; no submap pose merging')
