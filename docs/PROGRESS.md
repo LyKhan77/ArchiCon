@@ -1,5 +1,35 @@
 # Progres eksekusi — 26 Oktober 2026
 
+### Long video with loop-linked cameras — 11 December 2026
+
+**User review of the four tours.** lantai2, workshop and lantai3 are acceptable. The long video is still broken: areas are misplaced and noisy. The user approved one test of the E2 camera settings (loop detection, quadratic overlap, frozen intrinsics) on it, with an audit. Job `hyb-panjang-e2` reuses the audit and the LingBot path of `hyb-lantai3-panjang` and the cameras `hyb-panjang_E2_camera_A001`.
+
+**Cameras.** 4 components (211 / 100 / 23 / 21 frames, 355 of 654) instead of 20 (479 frames, largest 92). Loop links checked by depth reprojection, with deliberately shifted poses as the control:
+- 3–23, 190–207 and 215–246 s agree (43–56% of overlapping pixels within 5%, 1–2% contradictions) and agreement falls with the shift. They are real revisits.
+- 121–128 and 158–164 s agree with each other; their link to the rest is weaker.
+- The LingBot path fits the whole 211-frame component within 1.8% of its extent over 3–246 s. So the length of the video (keyframe interval 16) is not a main cause of the misplacement.
+
+**Bug found.** Delivery `v001` had the 100-frame group at 63–110 s about 12 units off in a world about 10 units across. Frames between two placed areas were blended between the nearest placed frame on each side, and LingBot's pose of the frame at 121.2 s is turned by 88°. Fixed in `6f5f51f` (bridges) and `4e54c96` (fusion). Bridge poses of the other three jobs do not change.
+- Checked by hiding known COLMAP frames and carrying them: on the long video the 90th-percentile position error falls from 1.07 to 0.64 units at 25 s gaps; workshop and lantai3 are unchanged; on lantai2 it rises from 1.05 to 1.13 at 10 s gaps and is unchanged at longer ones.
+- A first attempt (dropping anchors by LingBot position error) moved lantai2 and lantai3 frames by up to 1.3 units and was not kept.
+
+**Result** (distances in `hyb-panjang-e2` units, stacking at equal limits):
+
+| | `hyb-lantai3-panjang` | `hyb-panjang-e2/v001` | `hyb-panjang-e2/v002` |
+|---|---|---|---|
+| Frames placed by COLMAP | 124 | 211 | 211 |
+| Unverified pixel share | 58.8% | 29.9% | 32.8% |
+| World height (1–99% of vertices) | 9.9 | 8.4 | 3.2 |
+| Largest camera step between frames | 7.7 | 12.9 | 6.3 |
+| Stacking within 0.3 / 1.6 | 1.5% / 11.6% | 1.5% / 13.4% | 1.7% / 15.5% |
+| Floaters median / p90 | 2.6% / 14.6% | 2.6% / 14.4% | 3.1% / 14.7% |
+
+- Placement is better; noise is not. The `stacking` values in the fusion reports use each job's own limit and cannot be compared between these jobs.
+- At 23–39 s `v002` is worse than `v001`: ICP no longer accepts those 35 frames, and their path turns 11° (against 1°) away from an independent COLMAP fragment.
+- 39–79 s has no placed frames in view to check it against. Review is pending.
+
+**Open observation.** The junction gate compares neighbouring frames of two groups however far apart in time they are. Here they were 11–40 s apart, so it demoted the 100-frame group on views that never overlapped. Not changed.
+
 ### Hybrid pipeline validation — 10 December 2026
 
 Fresh end-to-end runs of the shipped `configs/pipeline.yaml` on branch `feat/hybrid-pipeline`. Every job ended in one component `world` and a delivery; quality review is pending with the user. "Experiment" is the approved or latest scaffold attempt of the same video (lantai2 `phase3-012`, workshop `phase3-005`, lantai3 `phase3-013`).
