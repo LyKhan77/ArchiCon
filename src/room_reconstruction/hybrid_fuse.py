@@ -294,6 +294,13 @@ def own(samples, eligible, tolerance, reach):
     return kept, report
 
 
+def floater_summary(fractions):
+    """Median, 90th percentile and per-camera floater fractions; None for a camera with no usable depth."""
+    known = [f for f in fractions if f is not None]
+    return dict(median=round(float(np.median(known)), 4), p90=round(float(np.percentile(known, 90)), 4),
+                per_camera=[None if f is None else round(float(f), 3) for f in fractions])
+
+
 def _create(path, text):
     with Path(path).open('x') as stream:  # attempts are immutable
         stream.write(text)
@@ -476,14 +483,10 @@ def fuse_world(workspace, config, runs, out, device):
         cameras.append(dict(K=K, c2w=np.linalg.inv(full(frames.w2c[k])), size=(shape[1], shape[0])))
     viewers = [dict(camera, depth=voter['depth']) for camera, voter in zip(cameras, voters)]
     vertices, triangles = np.asarray(owned.vertices), np.asarray(owned.triangles)
-    floaters = np.array([f if f is not None else np.nan for f in
-                         floater_fraction(vertices, triangles, viewers, tsdf['sdf_trunc'])])
     mesh_report = dict(owned=dict(vertices=len(vertices), triangles=len(triangles),
                                   mean_rgb=np.asarray(owned.vertex_colors).mean(0).round(4).tolist(),
                                   stacking=stacking_fraction(vertices, triangles, cameras, max_distance),
-                                  floaters=dict(median=round(float(np.nanmedian(floaters)), 4),
-                                                p90=round(float(np.nanpercentile(floaters, 90)), 4),
-                                                per_camera=[round(float(f), 3) for f in floaters])))
+                                  floaters=floater_summary(floater_fraction(vertices, triangles, viewers, tsdf['sdf_trunc']))))
     rss_log('mesh checks')
     # Tour component: GLB in the root viewer axes, root-world cameras, render manifest.
     display = np.asarray(json.loads((workspace / components[root]['render_manifest']).read_text())['world_to_viewer'], float)

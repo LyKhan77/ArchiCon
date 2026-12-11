@@ -165,6 +165,12 @@ class TrustedCarryTests(unittest.TestCase):
 
 
 
+class FloaterSummaryTests(unittest.TestCase):
+    def test_a_camera_without_usable_depth_is_reported_as_unknown(self):
+        summary = hybrid_fuse.floater_summary([.1, None, .3])
+        self.assertEqual(summary, dict(median=.2, p90=.28, per_camera=[.1, None, .3]))
+
+
 class WorldComponentTests(unittest.TestCase):
     def test_world_component_points_at_hash_bound_files(self):
         component = hybrid_fuse.world_component(Path('/r'), Path('/r/outputs/x/fuse'), ['main', 'component_001'])
