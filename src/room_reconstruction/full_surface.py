@@ -28,6 +28,33 @@ def nearest_neighbors(frames,index,count=4):
         key=lambda j:(abs(frames[j]['timestamp_seconds']-frames[index]['timestamp_seconds']),j))[:count]
 
 
+AGREEMENT_FRACTION=.5  # of the component's usual agreement, below which a frame's depth has the wrong shape
+
+
+def neighbour_agreement(frames,load,count=4):
+    """Per frame: the share of shared pixels whose depth agrees within 5% with the `count` frames nearest in time; NaN
+    where no view is shared. `load(index)`: dict with depth, K and w2c."""
+    from functools import lru_cache
+    from .depth_consistency import pair_agreement
+    cached=lru_cache(maxsize=2*count+1)(load);agreement=np.full(len(frames),np.nan)
+    for index in range(len(frames)):
+        source=cached(index)
+        rows=[pair_agreement(source['depth'],target['depth'],source['K'],target['K'],source['w2c'],target['w2c'])
+              for target in map(cached,nearest_neighbors(frames,index,count))]
+        pixels=sum(row['pixels'] for row in rows)
+        if pixels:agreement[index]=sum((row['within_5pct'] or 0)*row['pixels'] for row in rows)/pixels
+    return agreement
+
+
+def unreliable_frames(agreement):
+    """Frames whose depth agrees with their neighbours less than half as often as the component's median frame. Their
+    shape is wrong, and their scale may be too (lantai3_part2: DA3 windows where the camera hardly moved), so they
+    would fuse a second, false copy of the room. A frame that shares no view is kept."""
+    agreement=np.asarray(agreement,float);known=agreement[np.isfinite(agreement)]
+    if not len(known):return np.zeros(len(agreement),bool)
+    return agreement<AGREEMENT_FRACTION*np.median(known)  # NaN compares false
+
+
 def prepare_inputs(root,depth_run,camera_component,annotations_path):
     root=Path(root).resolve();outputs=(root/'outputs').resolve()
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,79}',depth_run):

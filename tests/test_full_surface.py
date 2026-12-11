@@ -247,4 +247,23 @@ class FullSurfaceTests(unittest.TestCase):
             self.assertGreater(report['counts']['coverage_integrated'],0)
 
 
+class DepthAgreementTests(unittest.TestCase):
+    def frames(self, factors):
+        """Cameras sliding along a wall 4 units away; frame k's depth is `factors[k]` times the true one."""
+        K = np.array([[40., 0, 31.5], [0, 40., 23.5], [0, 0, 1]])
+        rows = [dict(depth=np.full((48, 64), 4. * f, np.float32), K=K, w2c=np.c_[np.eye(3), [-.1 * k, 0, 0]])
+                for k, f in enumerate(factors)]
+        return [dict(timestamp_seconds=.4 * k) for k in range(len(rows))], rows.__getitem__
+
+    def test_a_frame_that_contradicts_its_neighbours_is_unreliable(self):
+        from room_reconstruction.full_surface import neighbour_agreement, unreliable_frames
+        agreement = neighbour_agreement(*self.frames([1, 1.01, 1, .99, 1, 1.4, 1, 1, 1.01, 1]))
+        self.assertEqual(np.flatnonzero(unreliable_frames(agreement)).tolist(), [5])
+
+    def test_a_frame_without_any_shared_view_is_kept(self):
+        from room_reconstruction.full_surface import unreliable_frames
+        self.assertEqual(unreliable_frames(np.array([.9, np.nan, .95])).tolist(), [False, False, False])
+        self.assertEqual(unreliable_frames(np.array([np.nan])).tolist(), [False])
+
+
 if __name__=='__main__':unittest.main()

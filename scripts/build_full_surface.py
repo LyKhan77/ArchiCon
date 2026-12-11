@@ -28,7 +28,8 @@ def rss_log(phase):
 def filter_frames(inputs,run,detect_people,confidence_quantile=.02,neighbor_count=8,device='cpu'):
     """Retain only all-frame boolean bases; stream source and one neighbor at a time."""
     import numpy as np
-    from room_reconstruction.full_surface import load_depth,nearest_neighbors,coverage_masks,UNITS
+    from room_reconstruction.full_surface import (load_depth,nearest_neighbors,coverage_masks,neighbour_agreement,
+        unreliable_frames,UNITS)
     from room_reconstruction.filtering import spatial_masks
     from room_reconstruction.multiview_gpu import pair_evidence
     from room_reconstruction.semantic_masks import annotation_mask
@@ -53,6 +54,11 @@ def filter_frames(inputs,run,detect_people,confidence_quantile=.02,neighbor_coun
             detector_people_boxes=detected,**annotations,confidence_threshold=spatial['confidence_threshold'],counts=counts))
         del depth,masks,spatial
         print(f'Semantic/base {index+1}/{len(inputs["frames"])}: {fid}',flush=True)
+    agreement=neighbour_agreement(inputs['frames'],lambda index:load_depth(inputs,index))
+    for index,bad in enumerate(unreliable_frames(agreement)):
+        records[index].update(neighbour_agreement=None if np.isnan(agreement[index]) else round(float(agreement[index]),3),
+            unreliable_depth=bool(bad))
+        if bad:bases[index][:]=False;print(f'Unreliable depth, not used: {records[index]["frame_id"]}',flush=True)
     for index,row in enumerate(records):
         check_rss();source=load_depth(inputs,index);source['valid']=bases[index]
         support=np.zeros(inputs['shape'],np.uint16);contradictions=np.zeros_like(support);occluded=np.zeros_like(support)
@@ -87,6 +93,7 @@ def filter_frames(inputs,run,detect_people,confidence_quantile=.02,neighbor_coun
         settings=dict(confidence_quantile=confidence_quantile,edge_relative=.08,nearest_time_neighbors=neighbor_count,
             relative_tolerance='adaptive per pair: 3 x 1.4826 x MAD of relative residuals; pairs under 500 observed pixels give unknown',
             evidence_device=device,strict='base & (support >= 1) & (support >= contradictions)',
+            unreliable_depth='no pixel used: agrees with the frames nearest in time less than half as often as the median frame',
             coverage='base & (support >= contradictions)',uncertain='base & (support == 0) & (contradictions == 0)'),
         mask_complete=False,elapsed_seconds=time.monotonic()-started,
         limitations=['Person boxes and reviewed glazing polygons may miss small, hidden, or uncertain semantic regions.',
