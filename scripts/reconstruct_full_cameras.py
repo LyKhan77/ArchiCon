@@ -177,8 +177,12 @@ def run_full(root, run, args):
     extraction.max_image_size = args.max_image_size
     extraction.num_threads, extraction.use_gpu = args.threads, False
     extraction.sift.max_num_features = args.max_features
+    if args.peak_threshold is not None:
+        extraction.sift.peak_threshold = args.peak_threshold
     matching = p.FeatureMatchingOptions()
     matching.num_threads, matching.use_gpu = args.threads, False
+    if args.match_ratio is not None:
+        matching.sift.max_ratio = args.match_ratio
     reader = p.ImageReaderOptions()
     reader.camera_model = args.camera_model
     mapping = p.IncrementalPipelineOptions()
@@ -324,6 +328,9 @@ def main(argv=None):
     parser.add_argument('--threads', type=int, default=4)
     parser.add_argument('--max-image-size', type=int, default=960)
     parser.add_argument('--max-features', type=int, default=4096)
+    parser.add_argument('--peak-threshold', type=float, help='SIFT contrast threshold; lower finds more points on '
+                        'plain or soft images (COLMAP default 0.0067)')
+    parser.add_argument('--match-ratio', type=float, help='SIFT ratio test; higher keeps more matches (COLMAP default 0.8)')
     parser.add_argument('--matching', choices=['exhaustive', 'sequential'], default='exhaustive')
     parser.add_argument('--overlap', type=int, default=16)
     parser.add_argument('--loop-detection', action='store_true')
@@ -350,8 +357,11 @@ def main(argv=None):
         if args.seed_features_only and not args.seed_database_run:
             raise ValueError('seed-features-only requires --seed-database-run')
         if args.seed_database_run and not args.seed_features_only and (args.loop_detection or args.vocab_tree_path
-                                                                   or args.quadratic_overlap or args.matching != 'exhaustive'):
+                                                                   or args.quadratic_overlap or args.match_ratio is not None
+                                                                   or args.matching != 'exhaustive'):
             raise ValueError('A seeded attempt reuses the seed matches; new matching options are refused')
+        if args.seed_database_run and args.peak_threshold is not None:
+            raise ValueError('A seeded attempt reuses the seed features; --peak-threshold is refused')
         if args.fixed_intrinsics_from and not args.seed_database_run:
             raise ValueError('fixed-intrinsics-from requires --seed-database-run')
         if args.fixed_intrinsics_from and not re.fullmatch(r'component_\d{3}', args.fixed_intrinsics_from):

@@ -141,7 +141,7 @@ class FullCameraCliTests(unittest.TestCase):
                                matching='exhaustive', overlap=16, loop_detection=False,
                                seed_database_run=None, fixed_intrinsics_from=None, min_model_size=3,
                                seed_features_only=False, quadratic_overlap=False,
-                               merge_shared_models=False)
+                               peak_threshold=None, match_ratio=None, merge_shared_models=False)
         return audit, run, args
 
     def setup_seed(self, root, manifest_sha=None, status='camera_passed'):
@@ -320,7 +320,8 @@ class FullCameraCliTests(unittest.TestCase):
     def test_seed_rejects_new_matching_flags(self):
         cli = self.cli()
         for extra in (['--loop-detection'], ['--vocab-tree-path', 'vocab.bin'], ['--matching', 'sequential'],
-                      ['--quadratic-overlap']):
+                      ['--quadratic-overlap'], ['--match-ratio', '0.85'], ['--peak-threshold', '0.002'],
+                      ['--seed-features-only', '--peak-threshold', '0.002']):
             with self.subTest(extra=extra), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp).resolve()
                 with patch.object(cli, 'ROOT', root), patch.object(cli, 'run_full') as run:
@@ -468,6 +469,9 @@ class FullCameraCliTests(unittest.TestCase):
             expected = (1600, 8192) if matching_mode == 'sequential' else (960, 4096)
             self.assertEqual((kwargs['extraction_options'].max_image_size,
                               kwargs['extraction_options'].sift.max_num_features), expected)
+            # Unset options keep COLMAP's own defaults.
+            self.assertEqual(vars(kwargs['extraction_options'].sift).get('peak_threshold'),
+                             .002 if matching_mode == 'sequential' else None)
         def match(*args, **kwargs):
             self.assertFalse(seeded and not features_only, 'Seeded attempt must reuse the copied database matches')
             matching_calls.append('exhaustive')
@@ -478,6 +482,7 @@ class FullCameraCliTests(unittest.TestCase):
             self.assertFalse(seeded and not features_only, 'Seeded attempt must reuse the copied database matches')
             self.assertFalse(kwargs['matching_options'].use_gpu)
             self.assertEqual(kwargs['device'], 'cpu')
+            self.assertEqual(kwargs['matching_options'].sift.max_ratio, .85)
             pairing = kwargs['pairing_options']
             self.assertEqual(pairing.overlap, 16)
             self.assertEqual(pairing.num_threads, 4)
@@ -511,6 +516,7 @@ class FullCameraCliTests(unittest.TestCase):
                 args.seed_features_only = args.quadratic_overlap = features_only
             if matching_mode == 'sequential':
                 args.max_image_size, args.max_features = 1600, 8192
+                args.peak_threshold, args.match_ratio = .002, .85
             original_manifest = (audit / 'frame_manifest.json').read_bytes()
             args.merge_shared_models = merge
             merge_calls = []
