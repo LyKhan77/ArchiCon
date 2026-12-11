@@ -61,10 +61,10 @@ def blend_bridge_pose(lingbot_c2w, t, previous, following, scale):
     return pose
 
 
-def turn_disagreement(lingbot, placed, a, b):
-    """Angle in degrees between LingBot's rotation and the placed cameras' rotation from frame a to frame b."""
+def turn_disagreement(lingbot, poses, a, b):
+    """Angle in degrees between LingBot's rotation and the placed cameras' (`poses`: {frame_id: c2w}) from a to b."""
     relative = lambda A, B: np.asarray(A, float)[:3, :3].T @ np.asarray(B, float)[:3, :3]
-    R = relative(lingbot[a], lingbot[b]).T @ relative(placed[a]['c2w'], placed[b]['c2w'])
+    R = relative(lingbot[a], lingbot[b]).T @ relative(poses[a], poses[b])
     return float(np.degrees(np.arccos(np.clip((np.trace(R) - 1) / 2, -1, 1))))
 
 
@@ -75,21 +75,23 @@ def unsteady_frames(order, placed, lingbot):
              and placed[a]['component'] == placed[b]['component']]
     if not pairs:
         return set()
-    turn = np.array([turn_disagreement(lingbot, placed, a, b) for a, b in pairs])
+    poses = {f: row['c2w'] for f, row in placed.items()}
+    turn = np.array([turn_disagreement(lingbot, poses, a, b) for a, b in pairs])
     limit = np.median(turn) + SIGMAS * MAD_TO_SIGMA * np.median(np.abs(turn - np.median(turn)))
     return {f for pair, t in zip(pairs, turn) if t > limit for f in pair}
 
 
-def gap_anchors(before, after, placed, lingbot, unsteady):
+def gap_anchors(before, after, poses, lingbot, unsteady):
     """(placed frame before a gap, placed frame after it) its bridges are carried from; None where a side has none.
 
     Normally the nearest ones. One LingBot pose that is turned wrong there swings the whole gap (lantai3_part2: a frame
     88 degrees off moved 98 s of recording by up to 13 units), so each side may use its nearest steady frame instead
-    when that makes the two sides agree better on the LingBot turn across the gap. `before`/`after`: nearest first."""
+    when that makes the two sides agree better on the LingBot turn across the gap. `before`/`after`: nearest first;
+    `poses`: {frame_id: c2w}."""
     if not before or not after:
         return (before or [None])[0], (after or [None])[0]
     sides = [(side[0], next((f for f in side if f not in unsteady), side[0])) for side in (before, after)]
-    return min(itertools.product(*sides), key=lambda pair: turn_disagreement(lingbot, placed, *pair))
+    return min(itertools.product(*sides), key=lambda pair: turn_disagreement(lingbot, poses, *pair))
 
 
 def rigid_group_poses(colmap_w2c, target_c2w):
@@ -184,11 +186,12 @@ def plan_bridges(poses, place_report, lingbot, manifest_rows, depth_runs):
     placed_ids = sorted(placed, key=lambda f: times[f])
     placed_times = [times[p] for p in placed_ids]
     unsteady = unsteady_frames(sorted(lingbot, key=lambda f: times[f]), placed, lingbot)
+    poses_c2w = {f: row['c2w'] for f, row in placed.items()}
     carried, gaps = {}, {}
     for f in bridges:
         k = bisect.bisect_right(placed_times, times[f])
         if k not in gaps:
-            gaps[k] = list(gap_anchors(placed_ids[:k][::-1], placed_ids[k:], placed, lingbot, unsteady))
+            gaps[k] = list(gap_anchors(placed_ids[:k][::-1], placed_ids[k:], poses_c2w, lingbot, unsteady))
         anchors = gaps[k]
         sides = [None if a is None else (times[a], lingbot[a], placed[a]['c2w']) for a in anchors]
         carried[f] = dict(anchors=anchors, c2w=blend_bridge_pose(lingbot[f], times[f], *sides, scale))
@@ -201,7 +204,7 @@ def plan_bridges(poses, place_report, lingbot, manifest_rows, depth_runs):
                 carried[f].update(c2w=pose, group=cid)
     windows = bridge_windows([times[f] for f in bridges], [times[f] for f in placed_ids])
     return dict(root=root, bridges=bridges, placed=placed, placed_ids=placed_ids, carried=carried, times=times,
-                rows={r['frame_id']: r for r in rows}, scale=scale, similarity=S, lingbot=lingbot,
+                rows={r['frame_id']: r for r in rows}, scale=scale, similarity=S, lingbot=lingbot, unsteady=unsteady,
                 windows=[([bridges[i] for i in b], [placed_ids[i] for i in p]) for b, p in windows])
 
 

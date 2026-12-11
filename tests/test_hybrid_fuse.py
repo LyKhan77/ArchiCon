@@ -150,6 +150,14 @@ class TrustedCarryTests(unittest.TestCase):
         pose = hybrid_fuse.carry_from_trusted(1., lingbot['b'], trusted, lingbot, 1.)
         self.assertAlmostEqual(pose[0, 3], 2.5)
 
+    def test_a_frame_where_the_lingbot_path_jumps_does_not_carry_its_bridge(self):
+        # LingBot turns q by 90 degrees; r, right after it, agrees with p again. The walk is 1 unit per second along x.
+        turned = at(2); turned[:3, :3] = [[0, 0, 1], [0, 1, 0], [-1, 0, 0]]
+        lingbot = dict(p=at(0), b=at(1), q=turned, r=at(3))
+        trusted = dict(p=(0., at(0)), q=(2., at(2)), r=(3., at(3)))
+        pose = hybrid_fuse.carry_from_trusted(1., lingbot['b'], trusted, lingbot, 1., unsteady={'q'})
+        np.testing.assert_allclose(pose, at(1), atol=1e-9)
+
     def test_bridge_after_the_last_trusted_frame_is_carried_from_it_alone(self):
         lingbot = dict(p=at(0), q=at(2), b=at(3))
         pose = hybrid_fuse.carry_from_trusted(3., lingbot['b'], dict(p=(0., at(0)), q=(2., at(5))), lingbot, 1.)

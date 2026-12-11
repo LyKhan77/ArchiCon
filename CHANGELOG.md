@@ -20,7 +20,7 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 - **Removed.** S06G global alignment, the continuity step (S03C camera merge, S03L loop check, `awaiting_loop_check`, the `loop-check` CLI and the dashboard loop-check card) and the experiment scripts (`scripts/scaffold_*.py` except `scaffold_compare.py`, `scripts/lingbot_pilot.py`). Jobs or profiles that still set `global_alignment` or `continuity.enabled` are refused with "Jalankan ulang sebagai job baru."; existing deliveries keep working.
 - **Misplaced gap fix.** Frames between two placed areas are carried along the LingBot path from the placed frame on each side. A single LingBot pose turned 88° at such a frame moved 98 s of the long video by up to 13 units. Each side now falls back to its nearest frame where LingBot turns as COLMAP does, when that makes both sides agree better. Bridge poses of the lantai2, lantai3 and workshop runs are unchanged.
 - **Dashboard fix.** The snapshot takes the audit run from `S02_` stages only, so `S02T_trajectory` no longer hides the capture report.
-- Tests: 587 Python (36 skipped on the laptop: Open3D/SciPy/trimesh run on the server) and Node dashboard/tour tests pass. Four server validation runs delivered one world each ([PROGRESS](docs/PROGRESS.md)); the user's visual review is pending.
+- Tests: 588 Python (36 skipped on the laptop: Open3D/SciPy/trimesh run on the server) and Node dashboard/tour tests pass. Four server validation runs delivered one world each ([PROGRESS](docs/PROGRESS.md)); the user's visual review is pending.
 
 ### LingBot scaffold: one world per video (experiment, branch `exp/lingbot-scaffold`) — 2026-12-04
 

@@ -148,15 +148,17 @@ def path_breaks(times, centres, speed):
     return np.flatnonzero(step > bound).tolist()
 
 
-def carry_from_trusted(t, lingbot_c2w, trusted, lingbot, scale):
+def carry_from_trusted(t, lingbot_c2w, trusted, lingbot, scale, unsteady=()):
     """Bridge pose carried by LingBot motion from the trusted frames nearest before and after it in time (blended as in
     hybrid_bridges.blend_bridge_pose). Trusted frames are placed frames and bridges ICP has accepted, so an
     accepted bridge's correction carries over to its neighbours instead of leaving them behind (workshop: a +2 unit
-    correction next to an uncorrected neighbour broke the path). `trusted`: {frame_id: (time, root c2w)}."""
-    from room_reconstruction.hybrid_bridges import blend_bridge_pose
-    before = max((f for f in trusted if trusted[f][0] <= t), key=lambda f: trusted[f][0], default=None)
-    after = min((f for f in trusted if trusted[f][0] >= t), key=lambda f: trusted[f][0], default=None)
-    sides = [None if f is None else (trusted[f][0], lingbot[f], trusted[f][1]) for f in (before, after)]
+    correction next to an uncorrected neighbour broke the path). `trusted`: {frame_id: (time, root c2w)};
+    `unsteady`: placed frames where the LingBot path jumps (hybrid_bridges.gap_anchors)."""
+    from room_reconstruction.hybrid_bridges import blend_bridge_pose, gap_anchors
+    order = sorted(trusted, key=lambda f: trusted[f][0])
+    before, after = [f for f in order if trusted[f][0] <= t][::-1], [f for f in order if trusted[f][0] >= t]
+    anchors = gap_anchors(before, after, {f: c2w for f, (_, c2w) in trusted.items()}, lingbot, unsteady)
+    sides = [None if f is None else (trusted[f][0], lingbot[f], trusted[f][1]) for f in anchors]
     return blend_bridge_pose(lingbot_c2w, t, *sides, scale)
 
 
@@ -395,7 +397,8 @@ def fuse_world(workspace, config, runs, out, device):
         reference = [identity_edge(cloud([k]), cloud([j for j in near if j != k]), max_distance, device) for k in near[:2]]
         group = artifacts[fid].get('group')  # a demoted COLMAP group keeps its rigid pose (hybrid_bridges)
         if not group:
-            bridge['w2c'] = np.linalg.inv(carry_from_trusted(plan['times'][fid], plan['lingbot'][fid], trusted, plan['lingbot'], plan['scale']))
+            bridge['w2c'] = np.linalg.inv(carry_from_trusted(plan['times'][fid], plan['lingbot'][fid], trusted, plan['lingbot'],
+                                                             plan['scale'], plan['unsteady']))
         rows, chained = bridge_model(times, frames.ids, frames.components, root, plan['times'][fid], neighbours, chain)
         members = [loaded[k] for k in rows] + [bridges[f][1] for f in chained]
         model = frames_cloud([m['depth'] for m in members], [m['K'] for m in members], [m['w2c'] for m in members],
@@ -415,7 +418,7 @@ def fuse_world(workspace, config, runs, out, device):
     for fid, (verdict, bridge) in bridges.items():  # final trusted set: accepted bridges on both sides count
         if verdict != 'accepted' and not artifacts[fid].get('group'):
             bridge['w2c'] = np.linalg.inv(carry_from_trusted(plan['times'][fid], plan['lingbot'][fid], trusted,
-                                                             plan['lingbot'], plan['scale']))
+                                                             plan['lingbot'], plan['scale'], plan['unsteady']))
     bridge_rows.sort(key=lambda row: plan['times'][row['frame_id']])
     rss_log('bridges')
     # Global free space: drop samples that more other views see through than see (walkway floaters).
