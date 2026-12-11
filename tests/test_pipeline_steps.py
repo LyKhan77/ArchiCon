@@ -516,7 +516,7 @@ class PipelineStepsTests(unittest.TestCase):
         profile = yaml.safe_load((Path(__file__).resolve().parents[1] / 'configs/pipeline.yaml').read_text())['processing']
         command = self.camera_command(profile)
         for flag, value in (('--matching', 'sequential'), ('--max-features', '8192'), ('--peak-threshold', '0.002'),
-                            ('--match-ratio', '0.85'), ('--min-model-size', '10'), ('--helper-fps', '10'),
+                            ('--min-model-size', '10'), ('--helper-fps', '10'),
                             ('--vocab-tree-path', 'models/colmap/vocab_tree_faiss_flickr100K_words256K.bin')):
             self.assertEqual(command[command.index(flag) + 1], value, flag)
         for flag in ('--loop-detection', '--quadratic-overlap', '--calibrate'):

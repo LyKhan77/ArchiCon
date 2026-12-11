@@ -195,6 +195,7 @@ src/room_reconstruction/ownership.py
 tests/test_ownership.py
 src/room_reconstruction/surface_stacking.py
 tests/test_surface_stacking.py
+src/room_reconstruction/camera_jumps.py
 src/room_reconstruction/helper_frames.py
 src/room_reconstruction/sparse_scale.py
 src/room_reconstruction/hybrid_bridges.py

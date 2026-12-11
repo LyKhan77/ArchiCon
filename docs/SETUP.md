@@ -40,6 +40,8 @@ The server needs the pinned DA3 vendor source/checkpoint, masking weights, model
 
 Every job also needs the LingBot-Map v1 trajectory runtime for S02T (`.venv-lingbot`, Python 3.11): install the direct pins in [environments/lingbot.requirements.txt](../environments/lingbot.requirements.txt), install `vendor/lingbot-map` (commit `0d9b790`) into it, and place `robbyant/lingbot-map` `lingbot-map-long.pt` at revision `e8984048a940fbdfa19909f8cc0c0ad834c1ee5a` in the Hugging Face cache (registry entry `lingbot_map_v1` in [configs/models.yaml](../configs/models.yaml): byte size and SHA-256). The stage runs offline with `local_files_only`.
 
+The camera stage (S03) also needs COLMAP's vocabulary tree `vocab_tree_faiss_flickr100K_words256K.bin` (published with the COLMAP releases; SHA-256 `96ca8ec8ea60b1f73465aaf2c401fd3b3ca75cdba2d3c50d6a2f6f760f275ddc`) at `models/colmap/` on the server. Loop detection uses it to recognise places the recording comes back to; without the file S03 stops with "Loop detection vocabulary tree is missing".
+
 After both profiles and server runtimes are ready, follow [WORKFLOW](../WORKFLOW.md) or [ARCHICON](ARCHICON.md). New video jobs generate capture/export configuration from their own input; never reuse baseline scene caches for an unrelated recording.
 
 ## Git boundary

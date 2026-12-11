@@ -405,6 +405,19 @@ class FullCameraCliTests(unittest.TestCase):
                                        '--seed-database-run', 'seed']), 2)
         run.assert_not_called()
 
+    def test_misplaced_frames_are_dropped_and_reported(self):
+        dropped = {}
+        def drop(model, times):
+            dropped.update(times)
+            model.ids = [i for i in model.ids if i != 4]
+            return ['f004.jpg'] if len(model.ids) == 2 else []
+        with patch('room_reconstruction.camera_jumps.drop_misplaced', side_effect=drop):
+            report = self.check_cpu_models('exhaustive', jumps=True)
+        self.assertEqual(dropped['f004.jpg'], 2.0167)
+        self.assertEqual(report['misplaced_frames'], ['f004.jpg'])
+        # The model left with 2 frames goes; f005 was alone from the start.
+        self.assertEqual([c['frame_ids'] for c in report['components']], [['f000', 'f001', 'f002'], ['f005']])
+
     def test_helper_frames_need_sequential_matching(self):
         cli = self.cli()
         for extra in ([], ['--matching', 'sequential', '--helper-fps', '0'],
@@ -454,7 +467,7 @@ class FullCameraCliTests(unittest.TestCase):
             self.assertIn('overlap', status['reason'])
 
     def check_cpu_models(self, matching_mode, loop_detection=False, seeded=False, features_only=False, merge=False,
-                         helpers=False, calibrate=False):
+                         helpers=False, calibrate=False, jumps=False):
         cli = self.cli()
         helper = 'f003_helper01.jpg'
         class Model:
@@ -468,6 +481,7 @@ class FullCameraCliTests(unittest.TestCase):
                 self.cameras = {1: camera}
                 self.points3D = {1: None}
                 self.images = {i: SimpleNamespace(name=helper if i == 100 else f'f{i:03}.jpg', camera_id=1, frame_id=i,
+                    projection_center=lambda: np.zeros(3),
                     cam_from_world=lambda: SimpleNamespace(matrix=lambda: np.column_stack([np.eye(3), [1, 2, 3]]))) for i in ids}
             def reg_image_ids(self):
                 return self.ids
@@ -586,6 +600,8 @@ class FullCameraCliTests(unittest.TestCase):
                     patch.object(cli, 'prepare_seed_database', return_value={
                         'seed_database_run': 'seed', 'matching_policy': {'mode': 'sequential', 'overlap': 32}}) as seed:
                 report = cli.run_full(root, run, args)
+            if jumps:
+                return report
             self.assertEqual(seed.called, seeded)
             self.assertEqual(report['camera_policy']['merge_shared_models'], merge)
             if merge:

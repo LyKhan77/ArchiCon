@@ -15,7 +15,6 @@ processing:
   quadratic_overlap: true
   max_features: 8192
   peak_threshold: 0.002
-  match_ratio: 0.85
   min_model_size: 10
   calibrate: true
   helper_fps: 10

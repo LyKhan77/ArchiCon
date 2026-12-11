@@ -147,7 +147,7 @@ def run_full(root, run, args):
     from room_reconstruction.full_cameras import (select_full_frames, production_cameras,
                                                   component_quality, coverage_summary)
     from room_reconstruction.poses import copy_pilot_images, observation_residuals
-    from room_reconstruction import helper_frames, model_merge
+    from room_reconstruction import camera_jumps, helper_frames, model_merge
     frames = select_full_frames(manifest['frames'])
     common = {'audit_run': args.audit_run, 'scope': manifest.get('scope'),
               'audit_manifest_sha256': sha256_file(manifest_path),
@@ -279,6 +279,15 @@ def run_full(root, run, args):
                       f"absorbed={[row['model_id'] for row in common['model_merge']['absorbed']]}")
     if args.helper_fps:
         models = helper_frames.drop_helpers(models, args.min_model_size)
+    seconds = {Path(row['image_path']).name: float(row['timestamp_seconds']) for row in frames}
+    common['misplaced_frames'] = []
+    for model_id, model in list(models.items()):
+        misplaced = camera_jumps.drop_misplaced(model, seconds)
+        if misplaced:
+            progress(run, f'Model {model_id}: {len(misplaced)} frames dropped, the camera cannot have moved there')
+            common['misplaced_frames'] += misplaced
+            if len(model.reg_image_ids()) < args.min_model_size:
+                del models[model_id]
     ordered = sorted(models.items(), key=lambda item: (-len(item[1].reg_image_ids()), int(item[0])))
     (run / 'components').mkdir()
     by_name = {Path(row['image_path']).name: row for row in frames}
