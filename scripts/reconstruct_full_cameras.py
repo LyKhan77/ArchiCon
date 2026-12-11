@@ -137,7 +137,7 @@ def run_full(root, run, args):
     from room_reconstruction.full_cameras import (select_full_frames, production_cameras,
                                                   component_quality, coverage_summary)
     from room_reconstruction.poses import copy_pilot_images, observation_residuals
-    from room_reconstruction import model_merge
+    from room_reconstruction import helper_frames, model_merge
     frames = select_full_frames(manifest['frames'])
     common = {'audit_run': args.audit_run, 'scope': manifest.get('scope'),
               'audit_manifest_sha256': sha256_file(manifest_path),
@@ -219,6 +219,21 @@ def run_full(root, run, args):
                 pairing.vocab_tree_path = str(vocab_tree)
             progress(run, f'CPU sequential matching: overlap={args.overlap}; loop closure={args.loop_detection}')
             p.match_sequential(database, matching_options=matching, pairing_options=pairing, device=p.Device.cpu)
+            if args.helper_fps:
+                video = Path(json.loads((audit / 'source_manifest.json').read_text())['source_path']).resolve()
+                if not video.is_relative_to(root) or sha256_file(video) != manifest['source_sha256']:
+                    raise ValueError('Helper frames need the audited source video')
+                # Weak: too few matches for COLMAP to start a model from the two frames.
+                weak = helper_frames.weak_pairs(database, [Path(row['image_path']).name for row in frames],
+                                                mapping.mapper.init_min_num_inliers)
+                helpers = helper_frames.extract_helpers(video, frames, weak, args.helper_fps, images)
+                common['helper_frames'] = dict(fps=args.helper_fps, weak_pairs=len(weak), frames=len(helpers))
+                progress(run, f'Helper frames: {len(helpers)} between {len(weak)} weakly matched neighbours')
+                if helpers:
+                    reader.existing_camera_id = helper_frames.shared_camera(database)
+                    p.extract_features(database, images, image_names=helpers, camera_mode=p.CameraMode.SINGLE,
+                                       reader_options=reader, extraction_options=extraction, device=p.Device.cpu)
+                    p.match_sequential(database, matching_options=matching, pairing_options=pairing, device=p.Device.cpu)
         else:
             progress(run, f'CPU exhaustive matching: {len(frames) * (len(frames) - 1) // 2} image pairs')
             p.match_exhaustive(database, matching_options=matching, device=p.Device.cpu)
@@ -231,6 +246,8 @@ def run_full(root, run, args):
             p, models, database, images, sparse / 'merged', args.threads, bool(args.fixed_intrinsics_from))
         progress(run, f"Model merge: merged={common['model_merge']['merged']} "
                       f"absorbed={[row['model_id'] for row in common['model_merge']['absorbed']]}")
+    if args.helper_fps:
+        models = helper_frames.drop_helpers(models, args.min_model_size)
     ordered = sorted(models.items(), key=lambda item: (-len(item[1].reg_image_ids()), int(item[0])))
     (run / 'components').mkdir()
     by_name = {Path(row['image_path']).name: row for row in frames}
@@ -341,6 +358,8 @@ def main(argv=None):
     parser.add_argument('--seed-features-only', action='store_true',
                         help='Reuse only seed features; clear seed matches and run the matching options')
     parser.add_argument('--quadratic-overlap', action='store_true')
+    parser.add_argument('--helper-fps', type=float, help='Add video frames at this rate where neighbouring frames match '
+                        'poorly; they help tracking only and are not exported (sequential matching only)')
     parser.add_argument('--merge-shared-models', action='store_true',
                         help='Merge models sharing >=6 registered frames before export (re-triangulate + global BA)')
     args = parser.parse_args(argv)
@@ -360,7 +379,10 @@ def main(argv=None):
                                                                    or args.quadratic_overlap or args.match_ratio is not None
                                                                    or args.matching != 'exhaustive'):
             raise ValueError('A seeded attempt reuses the seed matches; new matching options are refused')
-        if args.seed_database_run and args.peak_threshold is not None:
+        if args.helper_fps is not None and (args.helper_fps <= 0 or args.matching != 'sequential'
+                                            or args.seed_database_run and not args.seed_features_only):
+            raise ValueError('Helper frames need a positive rate and sequential matching run by this attempt')
+        if args.seed_database_run and args.peak_threshold is not None and args.helper_fps is None:
             raise ValueError('A seeded attempt reuses the seed features; --peak-threshold is refused')
         if args.fixed_intrinsics_from and not args.seed_database_run:
             raise ValueError('fixed-intrinsics-from requires --seed-database-run')

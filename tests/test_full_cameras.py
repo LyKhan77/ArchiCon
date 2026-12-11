@@ -141,7 +141,7 @@ class FullCameraCliTests(unittest.TestCase):
                                matching='exhaustive', overlap=16, loop_detection=False,
                                seed_database_run=None, fixed_intrinsics_from=None, min_model_size=3,
                                seed_features_only=False, quadratic_overlap=False,
-                               peak_threshold=None, match_ratio=None, merge_shared_models=False)
+                               peak_threshold=None, match_ratio=None, helper_fps=None, merge_shared_models=False)
         return audit, run, args
 
     def setup_seed(self, root, manifest_sha=None, status='camera_passed'):
@@ -390,6 +390,27 @@ class FullCameraCliTests(unittest.TestCase):
     def test_sequential_loop_detection_flag_reaches_pairing(self):
         self.check_cpu_models('sequential', loop_detection=True)
 
+    def test_helper_frames_join_the_matching_and_leave_the_models(self):
+        self.check_cpu_models('sequential', seeded=True, features_only=True, helpers=True)
+
+    def test_helper_frames_need_sequential_matching(self):
+        cli = self.cli()
+        for extra in ([], ['--matching', 'sequential', '--helper-fps', '0'],
+                      ['--matching', 'exhaustive'], ['--seed-database-run', 'seed']):
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as tmp:
+                with patch.object(cli, 'ROOT', Path(tmp).resolve()), patch.object(cli, 'run_full') as run:
+                    result = cli.main(['--audit-run', 'audit', '--run-id', 'new_full', '--helper-fps', '10', *extra])
+                self.assertEqual(result, 2)
+                run.assert_not_called()
+
+    def test_helper_frames_allow_the_contrast_threshold_with_seeded_features(self):
+        cli = self.cli()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(cli, 'ROOT', Path(tmp).resolve()), \
+                patch.object(cli, 'run_full', side_effect=RuntimeError('reached')) as run:
+            cli.main(['--audit-run', 'audit', '--run-id', 'new_full', '--helper-fps', '10', '--matching', 'sequential',
+                      '--seed-database-run', 'seed', '--seed-features-only', '--peak-threshold', '0.002'])
+        run.assert_called_once()
+
     def test_merge_flag_passes_models_through_merge(self):
         self.check_cpu_models('exhaustive', merge=True)
 
@@ -420,8 +441,10 @@ class FullCameraCliTests(unittest.TestCase):
             status = json.loads((root / 'outputs/new_full/status.json').read_text())
             self.assertIn('overlap', status['reason'])
 
-    def check_cpu_models(self, matching_mode, loop_detection=False, seeded=False, features_only=False, merge=False):
+    def check_cpu_models(self, matching_mode, loop_detection=False, seeded=False, features_only=False, merge=False,
+                         helpers=False):
         cli = self.cli()
+        helper = 'f003_helper01.jpg'
         class Model:
             def __init__(self, ids, undistorted=False):
                 self.ids = ids
@@ -432,13 +455,16 @@ class FullCameraCliTests(unittest.TestCase):
                     calibration_matrix=lambda: np.array([[focal, 0, width / 2], [0, focal, height / 2], [0, 0, 1]]))
                 self.cameras = {1: camera}
                 self.points3D = {1: None}
-                self.images = {i: SimpleNamespace(name=f'f{i:03}.jpg', camera_id=1,
+                self.images = {i: SimpleNamespace(name=helper if i == 100 else f'f{i:03}.jpg', camera_id=1, frame_id=i,
                     cam_from_world=lambda: SimpleNamespace(matrix=lambda: np.column_stack([np.eye(3), [1, 2, 3]]))) for i in ids}
             def reg_image_ids(self):
                 return self.ids
+            def deregister_frame(self, frame_id):
+                self.ids = [i for i in self.ids if i != frame_id]
             def write(self, path):
                 (Path(path) / 'native.bin').write_bytes(b'model')
-        models = {8: Model([2, 3, 4]), 2: Model([0, 1, 2]), 9: Model([5])}
+        models = {8: Model([2, 3, 100, 4] if helpers else [2, 3, 4]), 2: Model([0, 1, 2]), 9: Model([5])}
+        extracted = []
         undistorted = {}
         calls = []
         matching_calls = []
@@ -452,7 +478,7 @@ class FullCameraCliTests(unittest.TestCase):
                 (output / 'images' / f'f{i:03}.jpg').write_bytes(b'undistorted')
             undistorted[str(output / 'sparse')] = Model(ids, True)
             calls.append(output.parent.name)
-        options = lambda: SimpleNamespace(sift=SimpleNamespace(), mapper=SimpleNamespace())
+        options = lambda: SimpleNamespace(sift=SimpleNamespace(), mapper=SimpleNamespace(init_min_num_inliers=100))
         fake = SimpleNamespace(__version__='4.2.1', FeatureExtractionOptions=options,
             FeatureMatchingOptions=options, ImageReaderOptions=options, IncrementalPipelineOptions=options,
             SequentialPairingOptions=options,
@@ -461,7 +487,8 @@ class FullCameraCliTests(unittest.TestCase):
             match_exhaustive=lambda *a, **k: None, incremental_mapping=lambda *a, **k: models,
             undistort_images=undistort, Reconstruction=lambda path: undistorted[str(path)])
         def extract(*args, **kwargs):
-            self.assertFalse(seeded, 'Seeded attempt must reuse the copied database features')
+            self.assertFalse(seeded and not helpers, 'Seeded attempt must reuse the copied database features')
+            extracted.append((kwargs.get('image_names'), vars(kwargs['reader_options']).get('existing_camera_id')))
             self.assertEqual(os.environ['CUDA_VISIBLE_DEVICES'], '')
             self.assertEqual(os.environ['OMP_NUM_THREADS'], '4')
             self.assertFalse(kwargs['extraction_options'].use_gpu)
@@ -493,7 +520,7 @@ class FullCameraCliTests(unittest.TestCase):
         def mapping(*args, **kwargs):
             self.assertFalse(kwargs['options'].ba_use_gpu)
             self.assertEqual(kwargs['options'].ba_global_backend, 'ceres')
-            self.assertEqual(kwargs['options'].min_model_size, 10 if seeded else 3)
+            self.assertEqual(kwargs['options'].min_model_size, 10 if seeded and not helpers else 3)
             if seeded:
                 options = kwargs['options']
                 self.assertEqual((options.ba_refine_focal_length, options.ba_refine_principal_point,
@@ -514,6 +541,12 @@ class FullCameraCliTests(unittest.TestCase):
             if seeded:
                 args.seed_database_run, args.fixed_intrinsics_from, args.min_model_size = 'seed', 'component_000', 10
                 args.seed_features_only = args.quadratic_overlap = features_only
+            if helpers:
+                args.helper_fps, args.min_model_size = 10, 3
+                (root / 'raw.mov').write_bytes(b'video')
+                (audit / 'source_manifest.json').write_text(json.dumps({'source_path': str(root / 'raw.mov')}))
+                manifest = json.loads((audit / 'frame_manifest.json').read_text())
+                (audit / 'frame_manifest.json').write_text(json.dumps(dict(manifest, source_sha256=sha256_file(root / 'raw.mov'))))
             if matching_mode == 'sequential':
                 args.max_image_size, args.max_features = 1600, 8192
                 args.peak_threshold, args.match_ratio = .002, .85
@@ -528,6 +561,9 @@ class FullCameraCliTests(unittest.TestCase):
                     patch.dict('sys.modules', {'pycolmap': fake}), \
                     patch.dict(os.environ), \
                     patch('room_reconstruction.poses.observation_residuals', return_value=[.1, .5]), \
+                    patch('room_reconstruction.helper_frames.weak_pairs', return_value=[3]), \
+                    patch('room_reconstruction.helper_frames.shared_camera', return_value=7), \
+                    patch('room_reconstruction.helper_frames.extract_helpers', return_value=[helper]) as extract_helpers, \
                     patch.object(cli, 'prepare_seed_database', return_value={
                         'seed_database_run': 'seed', 'matching_policy': {'mode': 'sequential', 'overlap': 32}}) as seed:
                 report = cli.run_full(root, run, args)
@@ -541,8 +577,17 @@ class FullCameraCliTests(unittest.TestCase):
                 return
             self.assertEqual(merge_calls, [])
             self.assertIsNone(report.get('model_merge'))
-            self.assertEqual(report['camera_policy']['min_model_size'], 10 if seeded else 3)
+            self.assertEqual(report['camera_policy']['min_model_size'], 10 if seeded and not helpers else 3)
             self.assertEqual(report['camera_policy']['intrinsics_refinement'], 'frozen' if seeded else 'refined')
+            if helpers:
+                video, rows, weak, fps, images = extract_helpers.call_args.args
+                self.assertEqual((video, weak, fps, images), (root / 'raw.mov', [3], 10, run / 'images'))
+                self.assertEqual(extracted, [([helper], 7)])
+                self.assertEqual(matching_calls, ['sequential', 'sequential'])
+                self.assertEqual([c['frame_ids'] for c in report['components']], [['f000', 'f001', 'f002'], ['f002', 'f003', 'f004']])
+                self.assertEqual((report['helper_frames']['weak_pairs'], report['helper_frames']['frames']), (1, 1))
+                return
+            self.assertFalse(extract_helpers.called)
             if features_only:
                 self.assertEqual(matching_calls, ['sequential'])
                 self.assertEqual(report['matching_policy']['mode'], 'sequential')
