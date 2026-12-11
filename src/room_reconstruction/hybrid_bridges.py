@@ -4,13 +4,14 @@ A bridge takes the LingBot motion from the nearest placed frames on both sides; 
 rigid body. Moved from the exp/lingbot-scaffold Phase 3 bridge experiment (6d1ea7c).
 """
 import bisect
+import itertools
 import json
 from pathlib import Path
 
 import numpy as np
 
 from room_reconstruction.hybrid_place import centre
-from room_reconstruction.scaffold import transform_frame, trimmed_similarity
+from room_reconstruction.scaffold import MAD_TO_SIGMA, SIGMAS, transform_frame, trimmed_similarity
 
 
 WINDOW = 16  # run_full_depth window_size_max
@@ -58,6 +59,37 @@ def blend_bridge_pose(lingbot_c2w, t, previous, following, scale):
     pose[:3, :3] = A[:3, :3] @ _rotation_exp(w * _rotation_log(A[:3, :3].T @ B[:3, :3]))
     pose[:3, 3] = (1 - w) * A[:3, 3] + w * B[:3, 3]
     return pose
+
+
+def turn_disagreement(lingbot, placed, a, b):
+    """Angle in degrees between LingBot's rotation and the placed cameras' rotation from frame a to frame b."""
+    relative = lambda A, B: np.asarray(A, float)[:3, :3].T @ np.asarray(B, float)[:3, :3]
+    R = relative(lingbot[a], lingbot[b]).T @ relative(placed[a]['c2w'], placed[b]['c2w'])
+    return float(np.degrees(np.arccos(np.clip((np.trace(R) - 1) / 2, -1, 1))))
+
+
+def unsteady_frames(order, placed, lingbot):
+    """Placed frames where the LingBot path jumps: it turns between two neighbouring frames of one component unlike
+    COLMAP does, beyond median + 3 robust sigma of the job's own neighbours. `order`: every frame by time."""
+    pairs = [(a, b) for a, b in zip(order, order[1:]) if a in placed and b in placed
+             and placed[a]['component'] == placed[b]['component']]
+    if not pairs:
+        return set()
+    turn = np.array([turn_disagreement(lingbot, placed, a, b) for a, b in pairs])
+    limit = np.median(turn) + SIGMAS * MAD_TO_SIGMA * np.median(np.abs(turn - np.median(turn)))
+    return {f for pair, t in zip(pairs, turn) if t > limit for f in pair}
+
+
+def gap_anchors(before, after, placed, lingbot, unsteady):
+    """(placed frame before a gap, placed frame after it) its bridges are carried from; None where a side has none.
+
+    Normally the nearest ones. One LingBot pose that is turned wrong there swings the whole gap (lantai3_part2: a frame
+    88 degrees off moved 98 s of recording by up to 13 units), so each side may use its nearest steady frame instead
+    when that makes the two sides agree better on the LingBot turn across the gap. `before`/`after`: nearest first."""
+    if not before or not after:
+        return (before or [None])[0], (after or [None])[0]
+    sides = [(side[0], next((f for f in side if f not in unsteady), side[0])) for side in (before, after)]
+    return min(itertools.product(*sides), key=lambda pair: turn_disagreement(lingbot, placed, *pair))
 
 
 def rigid_group_poses(colmap_w2c, target_c2w):
@@ -151,10 +183,13 @@ def plan_bridges(poses, place_report, lingbot, manifest_rows, depth_runs):
     scale = 1 / float(np.cbrt(np.linalg.det(S[:3, :3])))
     placed_ids = sorted(placed, key=lambda f: times[f])
     placed_times = [times[p] for p in placed_ids]
-    carried = {}
+    unsteady = unsteady_frames(sorted(lingbot, key=lambda f: times[f]), placed, lingbot)
+    carried, gaps = {}, {}
     for f in bridges:
         k = bisect.bisect_right(placed_times, times[f])
-        anchors = [placed_ids[k - 1] if k > 0 else None, placed_ids[k] if k < len(placed_ids) else None]
+        if k not in gaps:
+            gaps[k] = list(gap_anchors(placed_ids[:k][::-1], placed_ids[k:], placed, lingbot, unsteady))
+        anchors = gaps[k]
         sides = [None if a is None else (times[a], lingbot[a], placed[a]['c2w']) for a in anchors]
         carried[f] = dict(anchors=anchors, c2w=blend_bridge_pose(lingbot[f], times[f], *sides, scale))
     # Demoted groups keep their COLMAP shape: their frames move as one rigid body (largest group first claims a frame).

@@ -90,6 +90,34 @@ class BlendTests(unittest.TestCase):
         np.testing.assert_allclose(hybrid_bridges.blend_bridge_pose(np.eye(4), 0., a, b, 1.), a[2], atol=1e-12)
 
 
+class AnchorTests(unittest.TestCase):
+    """A gap of 10 bridges between two placed runs on a curved walk; LingBot turns with 0.2 degrees of noise."""
+    def plan(self, spoil):
+        rng = np.random.default_rng(0)
+        truth = {f'f{k:02}': pose(6 * k, [3 * np.cos(k / 5), 0, 3 * np.sin(k / 5)]) for k in range(30)}
+        lingbot = {f: c @ pose(rng.normal(0, .2), [0, 0, 0]) for f, c in truth.items()}
+        for f in spoil:  # LingBot jumps: 5 units off and turned by 88 degrees (long video, 121.2 s)
+            lingbot[f] = lingbot[f] @ pose(88, [5, 0, 0])
+        ids = [f for f in truth if not 10 <= int(f[1:]) < 20]
+        placement = dict(frame_ids=np.array(ids), component=np.array(['main'] * len(ids)),
+                         w2c_refined=np.stack([np.linalg.inv(truth[f])[:3] for f in ids]))
+        rows = [dict(frame_id=f, timestamp_seconds=float(f[1:])) for f in truth]
+        plan = hybrid_bridges.plan_bridges(placement, dict(placement=dict(root='main')), lingbot, rows, {})
+        off = max(np.linalg.norm(plan['carried'][f]['c2w'][:3, 3] - truth[f][:3, 3]) for f in plan['bridges'])
+        return plan, off
+
+    def test_bridges_are_not_carried_from_a_frame_where_the_lingbot_path_jumps(self):
+        plan, off = self.plan(['f20'])  # carried from it, the whole gap swings 4 units away from the recording
+        self.assertLess(off, .1)
+        self.assertFalse([f for f in plan['bridges'] if 'f20' in plan['carried'][f]['anchors']])
+        self.assertIn('f20', plan['placed'])  # it keeps its own COLMAP pose
+
+    def test_bridges_keep_the_nearest_anchors_on_a_steady_path(self):
+        plan, off = self.plan([])
+        self.assertLess(off, .1)
+        self.assertEqual({tuple(plan['carried'][f]['anchors']) for f in plan['bridges']}, {('f09', 'f20')})
+
+
 class RigidGroupTests(unittest.TestCase):
     def test_demoted_group_moves_as_one_body_and_ignores_a_lingbot_jump(self):
         # COLMAP: 6 frames on an L-shaped path in the group's own world. Targets: the same path scaled x2 and shifted
