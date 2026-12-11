@@ -102,17 +102,19 @@ def mesh_topology(vertices, triangles):
     """
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
-    t=np.asarray(triangles,np.int64);v=np.asarray(vertices,float)
-    edges=np.sort(np.concatenate([t[:,[0,1]],t[:,[1,2]],t[:,[2,0]]]),axis=1)
-    _,edge_id,uses=np.unique(edges[:,0]*len(v)+edges[:,1],return_inverse=True,return_counts=True)
-    del edges
-    # Bipartite triangle-edge graph: triangles sharing an edge land in one component.
-    count=len(t);nodes=count+len(uses)
-    graph=coo_matrix((np.ones(3*count,np.int8),(np.tile(np.arange(count),3),count+edge_id.ravel())),shape=(nodes,nodes))
+    t=np.asarray(triangles);v=np.asarray(vertices,float);count=len(t)
+    # One integer per triangle side (smaller vertex, larger vertex); sides of the same edge end up next to each other.
+    edge=np.concatenate([np.minimum(t[:,a],t[:,b]).astype(np.int64)*len(v)+np.maximum(t[:,a],t[:,b]) for a,b in ((0,1),(1,2),(2,0))])
+    order=np.argsort(edge);edge=edge[order]
+    owner=(order%count).astype(np.int32);del order
+    same=edge[1:]==edge[:-1];del edge
+    uses=np.diff(np.flatnonzero(np.r_[True,~same,True]))
+    graph=coo_matrix((np.ones(int(same.sum()),np.int8),(owner[:-1][same],owner[1:][same])),shape=(count,count));del owner,same
     _,labels=connected_components(graph,directed=False);del graph
-    labels=np.unique(labels[:count],return_inverse=True)[1].ravel()
-    sizes=np.bincount(labels)
-    areas=.5*np.linalg.norm(np.cross(v[t[:,1]]-v[t[:,0]],v[t[:,2]]-v[t[:,0]]),axis=1)
+    sizes=np.bincount(labels);areas=np.empty(count)
+    for k in range(0,count,1<<16):
+        a,b,c=(v[t[k:k+(1<<16),j]] for j in range(3))
+        areas[k:k+(1<<16)]=.5*np.linalg.norm(np.cross(b-a,c-a),axis=1)
     return dict(component_count=len(sizes),largest_component_triangle_counts=sorted(map(int,sizes),reverse=True)[:20],
         component_surface_area_sum=float(np.bincount(labels,weights=areas).sum()),
         nonmanifold_edge_count=int((uses>2).sum()),boundary_or_nonmanifold_edge_count=int((uses!=2).sum()))

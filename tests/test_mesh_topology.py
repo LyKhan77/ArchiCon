@@ -40,6 +40,22 @@ class MeshTopologyTests(unittest.TestCase):
             self.assertEqual(stats['nonmanifold_edge_count'], len(mesh.get_non_manifold_edges(allow_boundary_edges=True)))
             self.assertEqual(stats['boundary_or_nonmanifold_edge_count'], len(mesh.get_non_manifold_edges(allow_boundary_edges=False)))
 
+    def test_memory_stays_small_per_triangle(self):
+        # 14 M triangles (long video) must fit the 6 GiB host budget next to the 3 GiB the mesh stage already holds.
+        import tracemalloc
+        from room_reconstruction.meshing import mesh_topology
+        n = 400
+        x, y = np.meshgrid(np.arange(n), np.arange(n)); vertices = np.c_[x.ravel(), y.ravel(), np.zeros(n * n)]
+        corner = (np.arange(n - 1) + n * np.arange(n - 1)[:, None]).ravel()
+        triangles = np.r_[np.c_[corner, corner + 1, corner + n], np.c_[corner + 1, corner + n + 1, corner + n]].astype(np.int32)
+        tracemalloc.start()
+        stats = mesh_topology(vertices, triangles)
+        peak = tracemalloc.get_traced_memory()[1]; tracemalloc.stop()
+        self.assertEqual(stats['component_count'], 1)
+        self.assertEqual(stats['boundary_or_nonmanifold_edge_count'], 4 * (n - 1))
+        self.assertAlmostEqual(stats['component_surface_area_sum'], (n - 1) ** 2)
+        self.assertLess(peak / len(triangles), 110)
+
 
 if __name__ == '__main__':
     unittest.main()
