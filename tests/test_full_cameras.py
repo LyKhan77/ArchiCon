@@ -141,7 +141,8 @@ class FullCameraCliTests(unittest.TestCase):
                                matching='exhaustive', overlap=16, loop_detection=False,
                                seed_database_run=None, fixed_intrinsics_from=None, min_model_size=3,
                                seed_features_only=False, quadratic_overlap=False,
-                               peak_threshold=None, match_ratio=None, helper_fps=None, merge_shared_models=False)
+                               peak_threshold=None, match_ratio=None, helper_fps=None, calibrate=False,
+                               merge_shared_models=False)
         return audit, run, args
 
     def setup_seed(self, root, manifest_sha=None, status='camera_passed'):
@@ -393,6 +394,17 @@ class FullCameraCliTests(unittest.TestCase):
     def test_helper_frames_join_the_matching_and_leave_the_models(self):
         self.check_cpu_models('sequential', seeded=True, features_only=True, helpers=True)
 
+    def test_calibration_maps_once_freely_then_freezes_the_largest_model(self):
+        self.check_cpu_models('sequential', calibrate=True)
+
+    def test_calibration_is_refused_for_a_seeded_attempt(self):
+        cli = self.cli()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(cli, 'ROOT', Path(tmp).resolve()), \
+                patch.object(cli, 'run_full') as run:
+            self.assertEqual(cli.main(['--audit-run', 'audit', '--run-id', 'new_full', '--calibrate',
+                                       '--seed-database-run', 'seed']), 2)
+        run.assert_not_called()
+
     def test_helper_frames_need_sequential_matching(self):
         cli = self.cli()
         for extra in ([], ['--matching', 'sequential', '--helper-fps', '0'],
@@ -442,7 +454,7 @@ class FullCameraCliTests(unittest.TestCase):
             self.assertIn('overlap', status['reason'])
 
     def check_cpu_models(self, matching_mode, loop_detection=False, seeded=False, features_only=False, merge=False,
-                         helpers=False):
+                         helpers=False, calibrate=False):
         cli = self.cli()
         helper = 'f003_helper01.jpg'
         class Model:
@@ -482,6 +494,8 @@ class FullCameraCliTests(unittest.TestCase):
         fake = SimpleNamespace(__version__='4.2.1', FeatureExtractionOptions=options,
             FeatureMatchingOptions=options, ImageReaderOptions=options, IncrementalPipelineOptions=options,
             SequentialPairingOptions=options,
+            Database=SimpleNamespace(open=lambda path: SimpleNamespace(clear_two_view_geometries=lambda: None,
+                                                                      close=lambda: None)),
             BundleAdjustmentBackend=SimpleNamespace(CERES='ceres'), CameraMode=SimpleNamespace(SINGLE='single'),
             Device=SimpleNamespace(cpu='cpu'), extract_features=lambda *a, **k: None,
             match_exhaustive=lambda *a, **k: None, incremental_mapping=lambda *a, **k: models,
@@ -517,7 +531,9 @@ class FullCameraCliTests(unittest.TestCase):
             self.assertEqual(pairing.loop_detection, loop_detection)
             if loop_detection:
                 self.assertEqual(pairing.vocab_tree_path, expected_vocab_tree)
+        mapped = []
         def mapping(*args, **kwargs):
+            mapped.append((Path(args[2]).name, vars(kwargs['options']).get('ba_refine_focal_length')))
             self.assertFalse(kwargs['options'].ba_use_gpu)
             self.assertEqual(kwargs['options'].ba_global_backend, 'ceres')
             self.assertEqual(kwargs['options'].min_model_size, 10 if seeded and not helpers else 3)
@@ -541,6 +557,7 @@ class FullCameraCliTests(unittest.TestCase):
             if seeded:
                 args.seed_database_run, args.fixed_intrinsics_from, args.min_model_size = 'seed', 'component_000', 10
                 args.seed_features_only = args.quadratic_overlap = features_only
+            args.calibrate = calibrate
             if helpers:
                 args.helper_fps, args.min_model_size = 10, 3
                 (root / 'raw.mov').write_bytes(b'video')
@@ -564,6 +581,8 @@ class FullCameraCliTests(unittest.TestCase):
                     patch('room_reconstruction.helper_frames.weak_pairs', return_value=[3]), \
                     patch('room_reconstruction.helper_frames.shared_camera', return_value=7), \
                     patch('room_reconstruction.helper_frames.extract_helpers', return_value=[helper]) as extract_helpers, \
+                    patch.object(cli, 'reverify', return_value=12) as reverify, \
+                    patch.object(cli, 'set_calibration', return_value={'params': [800.]}) as set_calibration, \
                     patch.object(cli, 'prepare_seed_database', return_value={
                         'seed_database_run': 'seed', 'matching_policy': {'mode': 'sequential', 'overlap': 32}}) as seed:
                 report = cli.run_full(root, run, args)
@@ -578,7 +597,14 @@ class FullCameraCliTests(unittest.TestCase):
             self.assertEqual(merge_calls, [])
             self.assertIsNone(report.get('model_merge'))
             self.assertEqual(report['camera_policy']['min_model_size'], 10 if seeded and not helpers else 3)
-            self.assertEqual(report['camera_policy']['intrinsics_refinement'], 'frozen' if seeded else 'refined')
+            self.assertEqual(report['camera_policy']['intrinsics_refinement'], 'frozen' if seeded or calibrate else 'refined')
+            if calibrate:
+                self.assertEqual(mapped, [('calibration', None), ('sparse', False)])
+                self.assertIs(set_calibration.call_args.args[2], models[8])  # the model with the most images
+                self.assertEqual(reverify.call_count, 1)
+                self.assertEqual(report['camera_policy']['calibration'], {'params': [800.], 'reverified_pairs': 12})
+                return
+            self.assertFalse(set_calibration.called)
             if helpers:
                 video, rows, weak, fps, images = extract_helpers.call_args.args
                 self.assertEqual((video, weak, fps, images), (root / 'raw.mov', [3], 10, run / 'images'))

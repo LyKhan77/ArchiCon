@@ -10,7 +10,15 @@ processing:
   motion_threshold: 0.03
   matching: sequential
   overlap: 32
-  loop_detection: false
+  loop_detection: true
+  vocab_tree_path: models/colmap/vocab_tree_faiss_flickr100K_words256K.bin
+  quadratic_overlap: true
+  max_features: 8192
+  peak_threshold: 0.002
+  match_ratio: 0.85
+  min_model_size: 10
+  calibrate: true
+  helper_fps: 10
   max_exhaustive_frames: 400
   depth_resolution: 756
   confidence_quantile: 0.02

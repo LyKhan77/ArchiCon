@@ -455,12 +455,13 @@ def run_server(root, job_dir, job, runner):
     if reuse.get('camera_run'):
         camera = _run(root, reuse['camera_run'])
     else:
-        params = dict(audit_run=audit.name, config=config, threads=4,
-                      matching=camera_matching_mode(processing,len(_json(audit/'frame_manifest.json')['frames'])),
+        mode = camera_matching_mode(processing,len(_json(audit/'frame_manifest.json')['frames']))
+        params = dict(audit_run=audit.name, config=config, threads=4, matching=mode,
                       overlap=processing.get('overlap', 16),
-                      loop_detection=processing.get('loop_detection', False),
-                      vocab_tree_path=processing.get('vocab_tree_path'),
-                      max_image_size=processing.get('max_image_size', 960), max_features=processing.get('max_features', 4096))
+                      max_image_size=processing.get('max_image_size', 960), max_features=processing.get('max_features', 4096),
+                      **{name: processing.get(name) for name in ('peak_threshold', 'match_ratio', 'min_model_size', 'calibrate')},
+                      **({name: processing.get(name) for name in ('loop_detection', 'vocab_tree_path', 'quadratic_overlap',
+                                                                  'helper_fps')} if mode == 'sequential' else {}))
         camera = runner.run('S03_camera', [audit, root / config], params, stage_command(root, 'camera', **params),
                             expected=('report.json', 'manifest.json'), **common)
     _validate_camera(root, camera, audit, job['input_sha256'])

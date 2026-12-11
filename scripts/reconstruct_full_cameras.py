@@ -30,6 +30,35 @@ def progress(run, message):
     print(line, flush=True)
 
 
+def set_calibration(p, db, model):
+    """Give the database's single camera the calibration of `model`, as a prior; returns that calibration."""
+    (db_camera,) = db.read_all_cameras()
+    if len(model.cameras) != 1:
+        raise ValueError('Fixed intrinsics component must hold exactly one camera')
+    (camera,) = model.cameras.values()
+    if (camera.model_name, camera.width, camera.height) != (db_camera.model_name, db_camera.width, db_camera.height):
+        raise ValueError('Fixed intrinsics camera model or size differs from the seed database camera')
+    camera.camera_id, camera.has_prior_focal_length = db_camera.camera_id, True
+    db.update_camera(camera)
+    return {'model': camera.model_name, 'size': [camera.width, camera.height], 'params': [float(v) for v in camera.params]}
+
+
+def reverify(p, run, database, threads):
+    """Verify the database's matches again with its calibrated camera; the number of pairs that pass."""
+    progress(run, 'CPU re-verification of matches with frozen intrinsics')
+    verifier = p.GeometricVerifierOptions()
+    verifier.num_threads = threads
+    p.geometric_verification(database, verifier_options=verifier)
+    db = p.Database.open(database)
+    try:
+        pairs = int(db.num_verified_image_pairs())
+    finally:
+        db.close()
+    if pairs <= 0:
+        raise ValueError('Re-verification produced no verified image pairs')
+    return pairs
+
+
 def prepare_seed_database(p, root, run, args, frames, audit_manifest_sha256):
     """Copy a finished S03 database read-only; optionally freeze one component's calibration and re-verify."""
     seed = resolve_run_dir(root, args.seed_database_run)
@@ -66,33 +95,14 @@ def prepare_seed_database(p, root, run, args, frames, audit_manifest_sha256):
             db.clear_two_view_geometries()
             provenance['matches_cleared'] = True
         if args.fixed_intrinsics_from:
-            (db_camera,) = cameras
             fixed = p.Reconstruction(seed / 'components' / args.fixed_intrinsics_from / 'primary')
-            if len(fixed.cameras) != 1:
-                raise ValueError('Fixed intrinsics component must hold exactly one camera')
-            (camera,) = fixed.cameras.values()
-            if (camera.model_name, camera.width, camera.height) != (db_camera.model_name, db_camera.width, db_camera.height):
-                raise ValueError('Fixed intrinsics camera model or size differs from the seed database camera')
-            camera.camera_id, camera.has_prior_focal_length = db_camera.camera_id, True
-            db.update_camera(camera)
+            provenance['fixed_intrinsics'] = dict(component_id=args.fixed_intrinsics_from, **set_calibration(p, db, fixed))
             if not args.seed_features_only:
                 db.clear_two_view_geometries()
-            provenance['fixed_intrinsics'] = {'component_id': args.fixed_intrinsics_from, 'model': camera.model_name,
-                'size': [camera.width, camera.height], 'params': [float(v) for v in camera.params]}
     finally:
         db.close()
     if args.fixed_intrinsics_from and not args.seed_features_only:
-        progress(run, 'CPU re-verification of seeded matches with frozen intrinsics')
-        verifier = p.GeometricVerifierOptions()
-        verifier.num_threads = args.threads
-        p.geometric_verification(database, verifier_options=verifier)
-        db = p.Database.open(database)
-        try:
-            provenance['reverified_pairs'] = int(db.num_verified_image_pairs())
-        finally:
-            db.close()
-        if provenance['reverified_pairs'] <= 0:
-            raise ValueError('Re-verification produced no verified image pairs')
+        provenance['reverified_pairs'] = reverify(p, run, database, args.threads)
     return provenance
 
 
@@ -149,7 +159,7 @@ def run_full(root, run, args):
                   'vocab_tree_path': str(Path(args.vocab_tree_path).resolve()) if args.vocab_tree_path else None,
                   'num_threads': args.threads},
               'camera_policy': {'min_model_size': args.min_model_size,
-                  'intrinsics_refinement': 'frozen' if args.fixed_intrinsics_from else 'refined',
+                  'intrinsics_refinement': 'frozen' if args.fixed_intrinsics_from or args.calibrate else 'refined',
                   'seed_database_run': args.seed_database_run, 'seed': None,
                   'merge_shared_models': args.merge_shared_models},
               'evaluation_scope': 'All audit splits used as production input; no unbiased held-out evaluation',
@@ -196,6 +206,25 @@ def run_full(root, run, args):
     mapping.ba_global_max_refinements, mapping.random_seed = 2, 0
     database, images, sparse = run / 'database.db', run / 'images', run / 'sparse'
     sparse.mkdir()
+    def calibrate():
+        # COLMAP starts from a guessed focal length. A first reconstruction measures it; verified again with it, the
+        # matches connect more frames.
+        if not args.calibrate:
+            return
+        progress(run, 'CPU calibration: a first reconstruction measures the intrinsics')
+        (run / 'calibration').mkdir()
+        first = p.incremental_mapping(database, images, run / 'calibration', options=mapping)
+        if not first:
+            raise ValueError('No reconstruction to calibrate the camera from')
+        db = p.Database.open(database)
+        try:
+            calibration = set_calibration(p, db, max(first.values(), key=lambda model: len(model.reg_image_ids())))
+            db.clear_two_view_geometries()
+        finally:
+            db.close()
+        mapping.ba_refine_focal_length = mapping.ba_refine_principal_point = mapping.ba_refine_extra_params = False
+        common['camera_policy']['calibration'] = dict(calibration, reverified_pairs=reverify(p, run, database, args.threads))
+
     if args.seed_database_run:
         progress(run, 'Seeded attempt: reuse copied features; no extraction')
     else:
@@ -219,6 +248,7 @@ def run_full(root, run, args):
                 pairing.vocab_tree_path = str(vocab_tree)
             progress(run, f'CPU sequential matching: overlap={args.overlap}; loop closure={args.loop_detection}')
             p.match_sequential(database, matching_options=matching, pairing_options=pairing, device=p.Device.cpu)
+            calibrate()
             if args.helper_fps:
                 video = Path(json.loads((audit / 'source_manifest.json').read_text())['source_path']).resolve()
                 if not video.is_relative_to(root) or sha256_file(video) != manifest['source_sha256']:
@@ -237,6 +267,7 @@ def run_full(root, run, args):
         else:
             progress(run, f'CPU exhaustive matching: {len(frames) * (len(frames) - 1) // 2} image pairs')
             p.match_exhaustive(database, matching_options=matching, device=p.Device.cpu)
+            calibrate()
     progress(run, f"CPU incremental mapping; min_model_size={args.min_model_size}; "
                   f"intrinsics {common['camera_policy']['intrinsics_refinement']}; preserve all returned models")
     models = p.incremental_mapping(database, images, sparse, options=mapping)
@@ -354,6 +385,8 @@ def main(argv=None):
     parser.add_argument('--vocab-tree-path')
     parser.add_argument('--seed-database-run', help='Copy features/matches from a finished full camera run')
     parser.add_argument('--fixed-intrinsics-from', help='Seed component whose calibration is frozen (component_NNN)')
+    parser.add_argument('--calibrate', action='store_true', help='Reconstruct once to measure the intrinsics, freeze them, '
+                        'verify the matches again and reconstruct')
     parser.add_argument('--min-model-size', type=int, default=3)
     parser.add_argument('--seed-features-only', action='store_true',
                         help='Reuse only seed features; clear seed matches and run the matching options')
@@ -379,6 +412,8 @@ def main(argv=None):
                                                                    or args.quadratic_overlap or args.match_ratio is not None
                                                                    or args.matching != 'exhaustive'):
             raise ValueError('A seeded attempt reuses the seed matches; new matching options are refused')
+        if args.calibrate and args.seed_database_run:
+            raise ValueError('A seeded attempt takes its intrinsics from --fixed-intrinsics-from, not --calibrate')
         if args.helper_fps is not None and (args.helper_fps <= 0 or args.matching != 'sequential'
                                             or args.seed_database_run and not args.seed_features_only):
             raise ValueError('Helper frames need a positive rate and sequential matching run by this attempt')

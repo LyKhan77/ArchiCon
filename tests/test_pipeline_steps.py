@@ -495,6 +495,46 @@ class PipelineStepsTests(unittest.TestCase):
             self.assertEqual(calls[3][3][calls[3][3].index('--process-res')+1], '504')
             self.assertEqual(_read(root / 'outputs/test_job/tour-config.json')['coverage'], result['coverage'])
 
+    def camera_command(self, processing):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve(); job, _ = self.fixture(root); job.update(reuse={}, processing=processing)
+            write(root / 'outputs/camera/report.json', dict(components=[dict(path='components/a', accepted=True)]))
+            commands = {}
+            def execute(stage, inputs, params, command, **options):
+                commands[stage] = command
+                return root / 'outputs' / {'S02_audit': 'audit', 'S03_camera': 'camera',
+                    'S05_depth_main': 'depth', 'S06_surface_main': 'surface',
+                    'S06R_render_main': 'render', 'S07_tour': 'tour', **HYBRID_RUNS}[stage]
+            runner = unittest.mock.Mock(); runner.run.side_effect = execute
+            probe = unittest.mock.Mock(stdout=json.dumps(dict(format=dict(duration='900.25'))))
+            with patch.object(steps.subprocess, 'run', return_value=probe):
+                steps.run_server(root, root / 'outputs/test_job', job, runner)
+            return commands['S03_camera']
+
+    def test_profile_camera_settings_reach_the_camera_stage(self):
+        import yaml
+        profile = yaml.safe_load((Path(__file__).resolve().parents[1] / 'configs/pipeline.yaml').read_text())['processing']
+        command = self.camera_command(profile)
+        for flag, value in (('--matching', 'sequential'), ('--max-features', '8192'), ('--peak-threshold', '0.002'),
+                            ('--match-ratio', '0.85'), ('--min-model-size', '10'), ('--helper-fps', '10'),
+                            ('--vocab-tree-path', 'models/colmap/vocab_tree_faiss_flickr100K_words256K.bin')):
+            self.assertEqual(command[command.index(flag) + 1], value, flag)
+        for flag in ('--loop-detection', '--quadratic-overlap', '--calibrate'):
+            self.assertIn(flag, command)
+
+    def test_a_job_from_before_these_settings_keeps_its_camera_command(self):
+        command = self.camera_command(dict(matching='sequential', overlap=32))
+        for flag in ('--peak-threshold', '--match-ratio', '--min-model-size', '--helper-fps', '--loop-detection',
+                     '--quadratic-overlap', '--calibrate'):
+            self.assertNotIn(flag, command)
+
+    def test_exhaustive_matching_takes_no_sequential_settings(self):
+        command = self.camera_command(dict(matching='exhaustive', helper_fps=10, quadratic_overlap=True, loop_detection=True,
+                                           vocab_tree_path='models/colmap/tree.bin', calibrate=True))
+        for flag in ('--helper-fps', '--quadratic-overlap', '--loop-detection', '--vocab-tree-path'):
+            self.assertNotIn(flag, command)
+        self.assertIn('--calibrate', command)
+
     def test_refinement_reuses_world_stages(self):
         for start, expected in [('S06', ['S06_surface_main', 'S06R_render_main', 'S06H_fuse', 'S07_tour']), ('S07', ['S07_tour'])]:
             with self.subTest(start=start), TemporaryDirectory() as tmp:
