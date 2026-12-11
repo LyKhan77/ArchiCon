@@ -278,8 +278,10 @@ def floor_odometry(odometry):
     return [r if r['fitness'] > 0 else dict(r, information=floor) for r in odometry], reference
 
 
-def best_corrections(frames, segments, node, pairs, options):
-    """Apply each (name, corrections) option to the cameras; keep the one whose `pairs` agree best (first on ties)."""
+def best_corrections(frames, segments, node, pairs, options, walk=()):
+    """Apply each (name, corrections) option to the cameras; keep the one whose revisit `pairs` agree best together
+    with the `walk` pairs, frames a little apart on the path (first on ties): a wrong loop can raise the few revisits
+    while it bends the cameras everywhere else (lantai3_part2: 14.6 degrees over the last 25 s)."""
     w2c = np.asarray(frames['w2c'], float); best = None
     _, shared = agreement(frames, w2c, pairs)
     for name, corrections in options:
@@ -289,7 +291,7 @@ def best_corrections(frames, segments, node, pairs, options):
             refined.append((full @ np.linalg.inv(corrections[node[int(s)]]))[:w2c.shape[1]])
         refined = np.stack(refined)
         score, pixels = agreement(frames, refined, pairs)
-        score = -1.0 if score is None or pixels < OVERLAP_KEPT * shared else score
+        score = -1.0 if score is None or pixels < OVERLAP_KEPT * shared else score + (agreement(frames, refined, walk)[0] or 0)
         if best is None or score > best[0]:
             best = (score, refined, name)
     return best[1], best[2]
@@ -336,11 +338,12 @@ def refine(frames, pairs, segments, root, device):
     # An ICP edge is kept when it overlaps as well as the job's odometry and raises the agreement of its own pairs.
     kept_junctions = [r for r in select_loop_edges(junctions, reference) if r['raises']]
     kept_loops = [r for r in select_loop_edges(loops, reference) if r['raises']]
-    # Loops are used only when the optimised graph as a whole raises revisit agreement over the graph without them.
+    # Loops are used only when the optimised graph gains more revisit agreement than it loses along the walk.
     options = [('without_loops', optimise_segments(len(order), odometry + kept_junctions, max_distance))]
     if kept_loops:
         options.append(('with_loops', optimise_segments(len(order), odometry + kept_junctions + kept_loops, max_distance)))
-    refined, chosen = best_corrections(frames, segments, node, pairs, options)
+    walk = [(k, k + 10) for k in range(0, len(depth) - 10, 3)]  # the report's gap-10 sequence pairs (measure)
+    refined, chosen = best_corrections(frames, segments, node, pairs, options, walk)
     corrections = dict(options)[chosen]
     shift = [float(np.linalg.norm(c[:3, 3])) for c in corrections]
     moved = [k for k, c in enumerate(corrections) if not np.allclose(c, np.eye(4))]

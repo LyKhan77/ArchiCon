@@ -103,6 +103,19 @@ class EdgeAgreementTests(unittest.TestCase):
         slide = np.eye(4); slide[0, 3], slide[2, 3] = 2.3, .2
         self.assertFalse(hybrid_place.raises_agreement(frames, np.array([0, 1]), 0, 1, slide, [(0, 1)]))
 
+    def test_best_corrections_refuses_loops_that_cost_more_agreement_along_the_walk(self):
+        # Frames 1 and 2 share a segment. Moving it makes the revisit (0, 2) agree and breaks the walk (0, 1): long
+        # video, where two ICP loops turned the last 25 s by 15 degrees.
+        K = np.array([[50., 0, 32], [0, 50., 24], [0, 0, 1]])
+        w2c = np.stack([np.eye(4)] * 3)[:, :3]; w2c[2, 2, 3] = .2
+        frames = dict(depth=np.full((3, 48, 64), 2.0), K=np.stack([K] * 3), w2c=w2c)
+        fix = np.eye(4); fix[2, 3] = .2
+        options = [('without', [np.eye(4), np.eye(4)]), ('with', [np.eye(4), fix])]
+        def chosen(walk):
+            return hybrid_place.best_corrections(frames, np.array([0, 1, 1]), {0: 0, 1: 1}, [(0, 2)], options, walk)[1]
+        self.assertEqual(chosen([(0, 1)]), 'without')
+        self.assertEqual(chosen([]), 'with')
+
     def test_best_corrections_picks_the_option_with_higher_agreement(self):
         K = np.array([[50., 0, 32], [0, 50., 24], [0, 0, 1]])
         w2c = np.stack([np.eye(4), np.eye(4)])[:, :3]; w2c[1, 2, 3] = .2
