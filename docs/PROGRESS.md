@@ -1,5 +1,42 @@
 # Progres eksekusi — 26 Oktober 2026
 
+### Long video: the recording is usable — 11 December 2026
+
+**User on `hyb-panjang-e2/v002`:** "getting better", with jumps and noise left; after `hyb-panjang-e4/v002`: "bagus banget hasilnya sangat better". The earlier advice to re-record was wrong: the camera settings were the limit.
+
+**Camera trials** (CPU, same 654 keyframes; loop detection, quadratic overlap and frozen intrinsics unless noted):
+
+| Settings | Keyframes in the largest world | Registered |
+|---|---|---|
+| Pipeline default (no loop detection) | 92 | 479 |
+| E2: 4,096 points, contrast threshold 0.0067 | 211 | 355–412 |
+| 8,192 points, threshold 0.002 | 388 | 519 |
+| The same at 1,600 px | 401 | 487 |
+| 12,000 points, threshold 0.001 | 384 | 515 |
+| 8,192 points, 0.002, match ratio 0.85 | 435 | 518 |
+| The same + 666 helper frames (6 fps, hand-picked stretches) | 564 | 594 |
+| **E4: helper frames at 10 fps where neighbours share under 100 matches (495)** | **571** | **611** |
+
+- The variants agree with each other within 0.4% of the world's extent on nearly every stretch (0.9% at worst between E4 and the hand-picked trial, apart from one frame the trial had wrong).
+- E4: fastest camera step 1.6 times the median, camera heights within 0.02 units (RMS) of a plane over a 13-unit walk.
+
+**Deliveries of `hyb-panjang-e4`** (stacking in `hyb-panjang-e2` units):
+
+| | e2/v002 | e4/v001 | e4/v002 | e4/v003 | e4/v004 |
+|---|---|---|---|---|---|
+| Change | — | E4 cameras | + loop rule | + depth scale | + unreliable depth |
+| Frames placed | 211 | 571 | 571 | 571 | 571 |
+| Unverified pixel share | 32.8% | 2.1% | 1.7% | 1.4% | 1.1% |
+| Path breaks | 120 | 26 | 26 | 25 | 24 |
+| Floaters median / p90 | 3.1 / 14.7% | 7.1 / 31.1% | 3.3 / 19.5% | 3.1 / 23.9% | 3.1 / 22.6% |
+| Stacking within 0.3 / 1.6 | 1.7 / 15.5% | 2.8 / 12.5% | 1.6 / 7.2% | 1.6 / 8.7% | 1.5 / 7.9% |
+| World height | 3.2 | 3.1 | 2.8 | 3.4 | 2.7 |
+| S06H_fuse peak RSS | 5.48 GiB | 5.81 GiB | 5.34 GiB | 5.37 GiB | 5.88 GiB |
+
+- `v004` against `v002`, mean floater share per stretch: better at 62–73 s (10% against 24%) and 165–175 s (1% against 15%), worse at 148–165 s (15% against 4%) and 175–186 s (22% against 4%). In the last one the COLMAP points disagree with the depth's shape by 12–16%, so one scale cannot fix it.
+- The fusion is close to the 6 GiB host limit. A longer video may stop there.
+- The path breaks left are at 40–47, 60–62, 73–74, 139–149 and 155–157 s, where no camera was found.
+
 ### Long video with loop-linked cameras — 11 December 2026
 
 **User review of the four tours.** lantai2, workshop and lantai3 are acceptable. The long video is still broken: areas are misplaced and noisy. The user approved one test of the E2 camera settings (loop detection, quadratic overlap, frozen intrinsics) on it, with an audit. Job `hyb-panjang-e2` reuses the audit and the LingBot path of `hyb-lantai3-panjang` and the cameras `hyb-panjang_E2_camera_A001`.
