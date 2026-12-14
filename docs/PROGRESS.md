@@ -1,5 +1,24 @@
 # Progres eksekusi — 26 Oktober 2026
 
+### New camera defaults on the three short videos — 14 December 2026
+
+Each video ran as a new job with the default settings of `86b3482`. The audit and the LingBot path were reused from the earlier `hyb-*` job; everything from the cameras on was computed again. Each new job was compared with the earlier job of the same video.
+
+| | Workshop `hyb2-workshop` | lantai3 `hyb2-lantai3` | lantai2 `hyb3-lantai2` |
+|---|---|---|---|
+| Frames placed | 167 / 167 | 306 / 306 | 381 / 381 (before 259 / 362, one group refused at its junction) |
+| Unverified pixel share | 3.7% → 0 | 1.4% → 0 | 27% → 0 |
+| Path breaks | — | 4 → 0 | 4 → 0 (largest step 0.88 → 0.25) |
+| Floaters median / p90 | p90 20% → 11% | — | 5.9 / 54.5% → 3.0 / 14.4% |
+| Stacking at equal limits | — | 3.9% → 2.0% (limit 0.45) | 2.4% → 0.5% (limit 0.17); 10.9% → 2.9% at 4 × the limit |
+
+- `hyb2-workshop` and `hyb2-lantai3` ran with match ratio 0.85, before `de9f4f1`. `hyb2-lantai2` ran with the same settings and is wrong: 56.8–68.9 s came out at 10 times the scale. `hyb3-lantai2` ran with the fixed defaults (ratio 0.8 and the camera jump check).
+- Cameras in `hyb3-lantai2`: all 381 frames in one world. The frames shared with the earlier groups agree within 0.04–0.08% of the extent and 0.2–0.3°. The fastest camera step is 1.5 times the median. 329 of 381 frames agree with the LingBot path, RMS 5.8% of the extent.
+- The world of `hyb3-lantai2` is 3.5 units high against 1.7–2.0 elsewhere, at the end walked between 48 and 82 s. The extra surfaces lie beside the walk: 82% of the surface below the floor and 70% of the surface above the ceiling have no normal floor or ceiling above or below them. No camera walks over them. This looks like an open stairwell, not a second copy. The earlier job did not place the 23 frames that see this part.
+- Eight frames were dropped for unreliable depth (66.5–68.2 s, 89.1 s and 114.0–114.1 s).
+- Browser check of `hyb3-lantai2/v001`: one world with 381 cameras, no console errors.
+- Server: after maintenance on 11 December, Secure Boot rejected the NVIDIA module until the machine's signing key was enrolled. Kernel crashes and restarts on 14 December held the run back; the firmware logged a hardware error. Another service took the earlier GPU, so the machine profile now names a free GPU. The limits are unchanged.
+
 ### Long video: the recording is usable — 11 December 2026
 
 **User on `hyb-panjang-e2/v002`:** "getting better", with jumps and noise left; after `hyb-panjang-e4/v002`: "bagus banget hasilnya sangat better". The earlier advice to re-record was wrong: the camera settings were the limit.
