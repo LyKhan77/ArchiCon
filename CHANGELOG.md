@@ -4,7 +4,7 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 
 ## [Unreleased]
 
-### Hybrid pipeline: one world per video (branch `feat/hybrid-pipeline`) — 2026-12-10
+### Hybrid pipeline: one world per video (branch `feat/hybrid-pipeline`) — 2026-12-10 to 2026-12-15
 
 - **Hybrid is the only pipeline path** (user decision 2026-12-08). Every new job ends in one fused world per video: COLMAP + DA3 give the geometry, LingBot-Map v1 only joins the components.
 - **New stages.**
@@ -26,7 +26,14 @@ Completed changes are recorded here. Versions describe source checkpoints; priva
 - **Unreliable depth.** S06 uses no pixel of a frame whose depth agrees with its neighbours less than half as often as usual.
 - **Memory.** Mesh statistics need 84 instead of 255 bytes per triangle, and the fusion no longer builds a comparison mesh that nothing read.
 - **Dashboard fix.** The snapshot takes the audit run from `S02_` stages only, so `S02T_trajectory` no longer hides the capture report.
-- Tests: 619 Python (37 skipped on the laptop: Open3D/SciPy/trimesh run on the server) and Node dashboard/tour tests pass. Four server validation runs delivered one world each ([PROGRESS](docs/PROGRESS.md)); the user's visual review is pending.
+- **Pre-merge cleanup (2026-12-15).** Removed tooling the pipeline no longer calls, whose input runs were deleted on 2026-12-02:
+  - the October pilot scripts, `preflight.py` and `camera_continuity_metrics.py`, with their modules (`camera_metrics`, `legacy`, `localization`) and tests;
+  - `lingbot2_infer.py` (LingBot-Map v2, closed) and the unused `depth_scale` module;
+  - `pipeline.dense.yaml`, which had none of the new camera defaults, and the l2bp3 pilot configs;
+  - the archive docs and `DEVELOPMENT.md`, and the root redirect stubs `PRD.md`, `PROGRESS.md`, `ROADMAP.md`.
+
+  `smoke_da3.py` and `run_depth_pilot.py` stay because S05 and S06H_bridges import their resource guards. `audit_video.py --capture`, `build_full_surface.py --annotations` and `export_room_tour.py --config` are now required, since their old defaults pointed at deleted files; the pipeline always passes them. `archive_outputs.py` asks for `--manifest` / `--archive` instead of defaulting to the deleted archive. The docs now describe the Hybrid stage order, GPU TSDF, the current camera and depth behaviour, the measured runtimes and the Secure Boot driver note (SETUP).
+- Tests: 543 Python on the laptop (36 skipped: Open3D/SciPy/trimesh run on the server; the same suite on the server fails only where it failed before the cleanup, through import-order and missing-git effects of one-process runs). Node dashboard/tour tests pass. Server validation delivered one world for every video ([PROGRESS](docs/PROGRESS.md)). User review 2026-12-15: `hyb2-workshop`, `hyb2-lantai3` and `hyb3-lantai2` are fine.
 
 ### LingBot scaffold: one world per video (experiment, branch `exp/lingbot-scaffold`) — 2026-12-04
 

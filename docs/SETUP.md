@@ -26,7 +26,7 @@ Python loads source under `src/`; use the documented CLI entrypoints or set PYTH
 
 ```sh
 rtk proxy env PYTHONPATH=src .venv/bin/python -m unittest discover -s tests
-rtk proxy node --test web/tour/calibration.test.mjs
+rtk proxy node --test web/tour/calibration.test.mjs web/tour/timeline.test.mjs
 rtk proxy .venv/bin/python scripts/serve_dashboard.py
 ```
 
@@ -42,6 +42,8 @@ Every job also needs the LingBot-Map v1 trajectory runtime for S02T (`.venv-ling
 
 The camera stage (S03) also needs COLMAP's vocabulary tree `vocab_tree_faiss_flickr100K_words256K.bin` (published with the COLMAP releases; SHA-256 `96ca8ec8ea60b1f73465aaf2c401fd3b3ca75cdba2d3c50d6a2f6f760f275ddc`) at `models/colmap/` on the server. Loop detection uses it to recognise places the recording comes back to; without the file S03 stops with "Loop detection vocabulary tree is missing".
 
+The NVIDIA driver is built by DKMS. If the server boots with Secure Boot on, the kernel only loads the module when the machine's module-signing key is enrolled; otherwise `modprobe nvidia` fails with "Key was rejected by service". Enrol the DKMS key once with `sudo mokutil --import /var/lib/shim-signed/mok/MOK.der`, reboot, and confirm **Enroll MOK** in MokManager at the console, or turn Secure Boot off in the firmware.
+
 After both profiles and server runtimes are ready, follow [WORKFLOW](../WORKFLOW.md) or [ARCHICON](ARCHICON.md). New video jobs generate capture/export configuration from their own input; never reuse baseline scene caches for an unrelated recording.
 
 ## Git boundary
@@ -51,7 +53,7 @@ Publish source, tests, shared settings, example profiles, core docs and required
 The following stay on the configured machines:
 
 - `raw_videos/`, cached `models/`, local `vendor/` and runtime environments.
-- `outputs/jobs/`, `outputs/archive/`, QA/review evidence and `end_product/JOB/vNNN/`.
+- `outputs/jobs/`, any `outputs/archive/`, QA/review evidence and `end_product/JOB/vNNN/`.
 - `configs/paths.local.yaml`, `configs/paths.server.yaml` and credentials.
 - Working plans/specifications in `docs/superpowers/` and archived research plans in `docs/archive/`.
 

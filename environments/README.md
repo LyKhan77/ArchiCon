@@ -4,7 +4,7 @@ Laptop dan server memiliki `.venv` Python 3.12 yang terpisah dari proyek lama.
 Dependency audit telah dipasang dan diuji pada kedua mesin: lihat
 `audit.requirements.txt`. Server juga memakai `camera.requirements.txt` dengan
 PyCOLMAP 4.2.1 CPU. Requirements berisi pin package langsung yang diuji;
-inventory aktual setiap run dicatat oleh preflight.
+report setiap stage mencatat versi package dan hash input yang dipakai.
 
 ```bash
 rtk proxy .venv/bin/python -m pip install -r environments/audit.requirements.txt
@@ -12,13 +12,10 @@ rtk proxy .venv/bin/python -m pip install -r environments/audit.requirements.txt
 rtk proxy .venv/bin/python -m pip install -r environments/camera.requirements.txt
 ```
 
-Runtime inference part2 sudah diuji pada DA3-LARGE empat view. Splatting belum diuji.
-Runtime lama
-PyTorch `2.11.0+cu130` mendukung `sm_120`, tetapi compiler sistem CUDA 12.0 tidak
-dipakai membangun kernel Blackwell. Pilih stack inference dan compiler yang sesuai,
-uji load snapshot DA3 lokal, lalu uji rasterizer forward/backward secara terpisah.
-Pisahkan environment inference/geometry bila dependency bertentangan. Environment
-lama dan shared model cache tetap dipakai read-only.
+Server memakai empat environment: `.venv` (S02 audit, S03 kamera), `.venv-lingbot`
+(S02T), `.venv-inference` (S05 depth, S06H_bridges) dan `.venv-geometry` (S06, S06R,
+S06H_place, S06H_fuse, S07). Pemetaan stage ada di `pipeline_steps.stage_command`.
+Shared model cache tetap dipakai read-only.
 
 ## Runtime inference yang digunakan
 
@@ -54,7 +51,10 @@ Open3D 0.20 memiliki regresi ScalableTSDFVolume block activation float32 depth:
 fixture plane menghasilkan volume kosong meskipun RGBD depth benar.0.19 lolos fixture
 world-plane yang sama. Ini diatasi dengan pin backend, tanpa mengubah depth_scale1
 atau unit scene. [Upstream issue](https://github.com/isl-org/Open3D/issues/7592).
-Geometry memakai CPU,CUDA disembunyikan,empat thread,dan supervisor hostRSS6GiB.
+TSDF S06 dan S06H_fuse memakai `VoxelBlockGrid` Open3D di GPU (CUDA, satu GPU
+terisolasi per UUID); `ScalableTSDFVolume` CPU hanya fallback. Runner membatasi host RSS
+6 GiB dan memori GPU proses 14 GiB. `.venv-inference` juga berisi Open3D 0.20.0, tetapi
+stage di environment itu tidak memakai Open3D.
 
 Mask orang memakai TorchVision SSDLite COCO weight resmi13,4MiB yang diunduh ke
 `models/masking/`,SHA256

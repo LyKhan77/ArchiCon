@@ -1,14 +1,14 @@
 # PRD — ArchiCon: Video ke Mesh, Denah dan Room Tour
 
-**Status:** v1.1 — pipeline E2E dan dashboard ArchiCon tersedia, review tetap manual. Full fresh terbaru acuan: 283/302 frame, 19 gap; arsip baseline dengan entrance terpisah: 286/302 frame, 16 gap. Interior lengkap dan ukuran nyata belum tervalidasi.<br>
-**Diperbarui:** 16 Oktober 2026; audit awal hardware/video pada 14 Oktober 2026.<br>
+**Status:** v1.2 — pipeline Hybrid satu dunia dan dashboard ArchiCon tersedia, review tetap manual. Validasi Desember 2026: workshop 167/167, lantai3 306/306, lantai2 381/381 keyframe dalam satu dunia; video panjang 571/654. Interior lengkap dan ukuran nyata belum tervalidasi.<br>
+**Diperbarui:** 15 Desember 2026; audit awal hardware/video pada 14 Oktober 2026.<br>
 **Workspace lokal:** `/absolute/path/to/ArchiCon`.<br>
 **Input utama:** `raw_videos/lantai2_B_part3.MOV`.<br>
 **Target produk aktif:** input video → mesh detail, denah draft dengan kalibrasi, dan room tour satu HTML offline. Gaussian Splatting/MapAnything merupakan riset lanjutan, bukan syarat jalur saat ini.
 
 **Rencana pelaksanaan:** [ROADMAP.md](ROADMAP.md).
 
-**Stack aktual:** [TECHSTACK.md](TECHSTACK.md). **Operasional:** [ARCHICON.md](ARCHICON.md), [WORKFLOW](../WORKFLOW.md). Pengguna melaporkan rekaman baru selesai, overall OK; keputusan review formal tetap pending. Eksperimen closed dipisahkan sebagai [arsip dingin](OUTPUTS_ARCHIVE.md) tanpa penghapusan; produk final dipertahankan. Bagian 2 menyimpan audit/eksperimen bertanggal; angka resource di sana bukan status live.
+**Stack aktual:** [TECHSTACK.md](TECHSTACK.md). **Operasional:** [ARCHICON.md](ARCHICON.md), [WORKFLOW](../WORKFLOW.md). Bagian §2 mencatat bukti eksperimen awal (Oktober 2026); status implementasi terbaru ada di bawah dan di [PROGRESS](PROGRESS.md).
 
 ## 1. Masalah dan tujuan
 
@@ -186,8 +186,8 @@ hanya menambah rigid scene-root transform dan double-sided material, binary
 geometry tetap identik. Delapan query kini dipakai memilih konfigurasi development;
 evaluasi akhir memerlukan view yang belum dipakai memilih konfigurasi.
 
-Laporan perbandingan (`../outputs/archive/experiments_2026-10-16/flat/l2bp3_fusion_review_001/review.md`, lokal) ·
-GLB kandidat (`../outputs/archive/experiments_2026-10-16/flat/l2bp3_fusion_review_001/room-pilot-improved.glb`, lokal).
+Laporan perbandingan (`../outputs/archive/experiments_2026-10-16/flat/l2bp3_fusion_review_001/review.md`, dihapus 2 Desember 2026) ·
+GLB kandidat (`../outputs/archive/experiments_2026-10-16/flat/l2bp3_fusion_review_001/room-pilot-improved.glb`, dihapus 2 Desember 2026).
 
 ### 2.9 Pemrosesan seluruh video
 
@@ -214,19 +214,17 @@ ruang lengkap. Rekaman tambahan prioritas:0–7detik untuk sambungan area masuk,
 Video review menampilkan302observasi, termasuk16gap; constant2fps menghasilkan
 presentasi151detik dengan timestampPTS asli ditulis pada tiap frame.
 
-Paket seluruh video (`../outputs/archive/experiments_2026-10-16/flat/l2bp3_full_delivery_001/report.json`, lokal) ·
-GLB utama (`../outputs/archive/experiments_2026-10-16/flat/l2bp3_full_delivery_001/room-full.glb`, lokal) ·
-Video review (`../outputs/archive/experiments_2026-10-16/flat/l2bp3_full_delivery_001/full-video-review.mp4`, lokal).
+Paket seluruh video (`../outputs/archive/experiments_2026-10-16/flat/l2bp3_full_delivery_001/report.json`, dihapus 2 Desember 2026) ·
+GLB utama (`../outputs/archive/experiments_2026-10-16/flat/l2bp3_full_delivery_001/room-full.glb`, dihapus 2 Desember 2026) ·
+Video review (`../outputs/archive/experiments_2026-10-16/flat/l2bp3_full_delivery_001/full-video-review.mp4`, dihapus 2 Desember 2026).
 
 ## 3. Pilihan pendekatan dan keputusan
 
-### Status implementasi 16 Oktober 2026
+### Status implementasi 15 Desember 2026
 
-Entrypoint `scripts/run_pipeline.py` menjalankan video → audit → kamera → DA3 → filtering/TSDF → render/denah → HTML → browser QA → review manual. Dashboard ArchiCon membungkus alur yang sama melalui backend localhost. Job baru berada di `outputs/jobs/<job_id>/`; produk di `end_product/<job_id>/vNNN/`. Hasil lama/PART1 dipertahankan.
+Entrypoint `scripts/run_pipeline.py` menjalankan video → audit → lintasan LingBot-Map v1 → kamera COLMAP → DA3 → filtering/TSDF per komponen → penempatan, bridge dan fusi satu dunia (Hybrid) → denah/viewer → HTML → browser QA → review manual. Bila Hybrid tidak bisa jalan, job berhenti dengan alasan; tidak ada delivery area terpisah. Dashboard ArchiCon membungkus alur yang sama melalui backend localhost. Job baru berada di `outputs/jobs/<job_id>/`; produk di `end_product/<job_id>/vNNN/`.
 
-Cold-run `part2_full_001` menyelesaikan 18 stage dan 280/302 frame dengan lima world. Matcher auto/exhaustive `part2_full_002` memakai ulang hanya audit fresh yang terverifikasi, lalu menghitung kamera/depth/geometri baru: 283/302 pada satu world utama, review `needs_capture`. Arsip 286/302 dengan entrance-local terpisah tetap tersedia. Smoke nested fresh `layout_smoke_001` selesai 60/60; uji HTTP `archicon_cache_001` hanya packaging cache video acuan, bukan bukti video baru.
-
-Regresi dashboard tercatat: 246 tes lokal (242 lulus, 4 dilewati), 74 tes server; QA desktop/mobile, upload, recovery koneksi dan ZIP lulus. Bukti dan detail: [PROGRESS](PROGRESS.md), verifikasi ArchiCon (`../outputs/dashboard_qa/verification.json`, lokal). Hasil ini tidak membuktikan seluruh interior atau dimensi meter.
+Validasi Desember 2026 dan angka pembandingnya ada di [PROGRESS](PROGRESS.md). Regresi source: 543 tes Python lulus di laptop, modul geometri diuji di server. Hasil ini tidak membuktikan seluruh interior atau dimensi meter.
 
 | Pendekatan | Kegunaan | Keterbatasan |
 |---|---|---|
@@ -313,12 +311,12 @@ MapAnything adalah cabang kandidat, bukan tambahan wajib pada semua run. Memakai
 | FR-04 | DA3 dapat menerima kamera yang sudah diverifikasi. Prediksi tersimpan per frame/window agar seluruh video tidak harus berada di RAM/VRAM sekaligus. |
 | FR-05 | Alignment skala dan filtering memisahkan outlier, occlusion, dan area tanpa dukungan. Coverage sebelum/sesudah filtering ikut dilaporkan. |
 | FR-06 | TSDF menghasilkan triangle mesh dengan provenance, laporan filtering dan unit scene. Optimized mesh/splat adalah eksperimen terpisah. |
-| FR-07 | Viewer mesh/kamera memakai transform display yang sama; mendukung orbit, viewpoint tersimpan, camera path dan penandaan gap. Komponen tanpa transform terverifikasi tetap terpisah. |
+| FR-07 | Viewer mesh/kamera memakai transform display yang sama; mendukung orbit, viewpoint tersimpan, camera path dan penandaan gap. Job Hybrid menghasilkan satu dunia atau berhenti dengan alasan. |
 | FR-08 | Evaluasi baseline/kandidat menggunakan frame, mask, resolusi, dan viewpoint yang disamakan. Jumlah titik bukan metrik utama kualitas. |
 | FR-09 | Pipeline dapat melanjutkan dari stage valid tanpa menimpa eksperimen lama atau mengunduh ulang checkpoint yang sudah tersedia. |
 | FR-10 | Jika riset MapAnything dijalankan, wajib hasil A/B dan keputusan tertulis; belum menjadi acceptance pipeline produk aktif. |
 | FR-11 | Denah draft SVG/PNG dari irisan horizontal geometri aktual; tampilkan bukti irisan, kandidat garis dan lintasan tanpa mengarang batas ruangan tertutup. Bentang mesh tidak diberi label ukuran kamar. |
-| FR-12 | Tour satu HTML offline berisi mesh, orbit/potongan atap, seluruh viewpoint valid dan playback yang berhenti pada gap >2detik. Komponen yang belum aligned tetap terpisah. |
+| FR-12 | Tour satu HTML offline berisi mesh, orbit/potongan atap, seluruh viewpoint valid dan playback yang berhenti pada gap >2detik. Jeda lintasan dan bagian tanpa geometri disebut sebagai keterbatasan. |
 | FR-13 | Pengukuran denah memakai unit relatif sampai pengguna memilih segmen dan memasukkan jarak nyata. Kalibrasi independen per-komponen, meter selalu perkiraan dan belum tervalidasi; unduh SVG menyimpan skala draft dan segmen pilihan. |
 | FR-14 | ArchiCon menyediakan input/upload streaming, ID unik, progress nyata, history, resume dan unduhan produk/ZIP; satu controller dashboard aktif, UI desktop/mobile. |
 | FR-15 | Pipeline berhenti untuk review manual tanpa layanan agent/LLM; JSON keputusan tervalidasi membuat versi baru atau refinement preset terbatas. |
@@ -364,7 +362,7 @@ Angka berikut adalah acceptance/target kualitas, bukan klaim semua gate sudah lu
 
 | Gate | Kriteria |
 |---|---|
-| G0 — Resource/build | Satu GPU terisolasi, preflight lolos, inference DA3 nyata. Kernel splatting merupakan gate terpisah jika riset splat diaktifkan, bukan prasyarat pipeline TSDF. |
+| G0 — Resource/build | Satu GPU terisolasi, resource gate lolos, inference DA3 nyata. Kernel splatting merupakan gate terpisah jika riset splat diaktifkan, bukan prasyarat pipeline TSDF. |
 | G1 — Data | Checksum cocok, orientasi portrait benar, timestamp monoton, seluruh durasi terwakili dalam manifest atau tercatat sebagai gap. |
 | G2 — Kamera | Target registration ≥90% pada pilot dan ≥85% pada full take; target median reprojection ≤1,5 px dan P95 ≤4 px pada resolusi matching yang dicatat. Zona tidak tersambung dilaporkan terpisah. |
 | G3 — Depth | Proyeksi depth konsisten pada static, non-occluded support yang sama. Perbaikan skor tidak diterima jika dicapai dengan membuang coverage tanpa pelaporan. |

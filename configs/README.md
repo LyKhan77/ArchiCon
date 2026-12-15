@@ -5,21 +5,12 @@ Profil mesin aktif di-ignore. Checkout baru menyalin `paths.local.example.yaml` 
 | File | Peran |
 |---|---|
 | `paths.local.yaml` | Workspace laptop, review, dan target sinkronisasi |
-| `paths.server.yaml` | Workspace server, satu GPU, resource budget, dan sumber eksternal |
-| `capture_l2bp3.yaml` | Metadata input terverifikasi dan kebijakan decoding |
-| `models.yaml` | Exact snapshot checkpoint yang ditemukan di cache server |
-| `pilot.yaml` | Rentang dipertahankan setelah audit pilot; parameter depth masih rencana |
-| `full_take.yaml` | Kondisi yang wajib dipenuhi sebelum pemrosesan full take |
-| `pipeline.yaml` | Profil E2E default: adaptive 2/4 fps, sequential overlap32, Hybrid satu dunia dan review manual |
-| `pipeline.dense.yaml` | Profil E2E opsional: frame asli 4 fps, sequential overlap64, SIFT1600/8192; lebih lambat, bukan jaminan geometri lengkap |
+| `paths.server.yaml` | Workspace server, satu GPU (`gpu_selector` = UUID), resource budget, dan sumber eksternal |
+| `models.yaml` | Snapshot checkpoint yang dipin; pipeline memakai `da3_large_legacy` (DA3-LARGE) dan `lingbot_map_v1`, varian DA3 lain hanya tercatat |
+| `pipeline.yaml` | Profil default: keyframe adaptive 2/4 fps, setelan kamera (sequential overlap 32, loop detection dengan vocabulary tree lokal, quadratic overlap, 8192 fitur pada threshold 0.002, kalibrasi, helper frame 10 fps, komponen minimal 10 frame), depth 756 px, Hybrid satu dunia, review manual |
+| `pipeline.single-room.yaml` | Sama dengan default, dengan scope satu ruang (`scope.kind: single_room`) |
+| `demo-video.example.yaml` | Contoh konfigurasi `scripts/render_demo.py` |
 
-Loader YAML, resource gate, dan unique run ID sudah diterapkan pada entrypoint yang
-tersedia. Capture config digunakan audit; profile pilot/full take memuat rencana
-tahap berikutnya dan belum menjadi orchestrator otomatis. Camera CLI masih memakai
-argumen eksplisit, dengan default rentang yang sama seperti profile pilot.
+Path relatif di-resolve terhadap project root profil terpilih. Kredensial tidak ditaruh dalam konfigurasi.
 
-Path relatif di-resolve terhadap project root profile terpilih. Kredensial tidak
-ditaruh dalam konfigurasi. Checkpoint legacy dipin untuk reproduksi; pemilihan
-checkpoint baru adalah eksperimen terpisah.
-
-`reuse_l2bp3.json` dan `room_tour.json` adalah konfigurasi baseline historis. Sumber outputnya berada pada arsip dingin; [restore](../docs/OUTPUTS_ARCHIVE.md) diperlukan sebelum menjalankannya. Untuk video baru, orchestrator membuat konfigurasi capture/export sendiri di `outputs/jobs/<job>/config/`.
+Orchestrator membuat konfigurasi capture, anotasi, Hybrid dan export sendiri di `outputs/jobs/<job>/config/`. `--reuse-config FILE` (JSON) memakai ulang run yang sudah selesai, misalnya `{"audit_run": "...", "trajectory_run": "..."}`; run yang dipakai ulang divalidasi seperti run baru.

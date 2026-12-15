@@ -1,6 +1,6 @@
 # ArchiCon
 
-**Diperbarui:** 16 Oktober 2026. Pengguna melaporkan job baru selesai, overall OK; review formal tetap pending. History kini berisi job pengguna yang masih aktif pada layout, sedangkan eksperimen lama berada pada [arsip dingin](OUTPUTS_ARCHIVE.md). Produk final lama tetap dapat dibuka dari end_product/.
+**Diperbarui:** 15 Desember 2026. History berisi job pada layout `outputs/jobs/`; output eksperimen lama sudah dihapus atas persetujuan pengguna. Produk final dibuka dari `end_product/`.
 
 Dashboard HTML lokal untuk pipeline video → mesh, denah dan room tour. Nama dan dark mode mengikuti permintaan pengguna; bentuk siku, IBM Plex Sans lokal, garis tipis dan aksen IBM Blue mengikuti [DESIGN.md](../DESIGN.md) dengan adaptasi Carbon Gray100. Tidak memakai framework web tambahan atau CDN. Stack/runtime: [TECHSTACK.md](TECHSTACK.md). Status prioritas: [ROADMAP](ROADMAP.md).
 
@@ -29,7 +29,7 @@ Terminal mencetak `http://<IP-LAN>:8765`; buka alamat itu dari device lain. **Ta
    Bagian Kualitas Rekaman muncul setelah audit video (S02) dengan status "Berisiko · belum dikonfirmasi". Setelah estimasi kamera (S03), statusnya menjadi "Terkonfirmasi" berdasarkan frame yang tidak ter-register. Timeline menandai bagian terpakai (biru), berisiko (arsir kuning) dan gap (kosong, garis putus-putus). Klik segmen untuk memutar video sumber di detik tersebut. Daftar "Rekam ulang" hanya memuat gap terkonfirmasi minimal 1 detik dengan alasan terukur, misalnya blur, gelap, terlalu terang atau gerakan cepat. Setelah S03, ketajaman gap dibandingkan dengan median ketajaman frame yang ter-register di video yang sama. Di bawah 0,5 × median itu, gap ditandai "Blur / minim detail" dengan saran merekam area bertekstur, karena tidak ada model yang bisa menyambung rekaman seperti itu. Gap tanpa alasan terukur ditandai "Penyebab tidak diketahui" dan kemungkinan bisa diperbaiki saat proses. Unduh laporan (HTML) menghasilkan satu file offline untuk surveyor. Thumbnail interior ikut di dalam file, jadi bagikan hanya kepada orang yang berwenang. Alasan memakai metrik proxy; kaca, pantulan dan objek bergerak tidak dideteksi.
 5. Tab Hasil akhir menyediakan room tour dalam iframe atau tab baru, denah, file mesh/laporan, sesi review global dan paketZIP. Produk tetap berada di end_product/JOB/vNNN, tanpa menyalin data depth mentah ke browser.
 
-Room tour memakai workspace arsitektur/interior dark mode yang selaras dengan dashboard: thumbnail komponen, kontrol potongan model, canvas 3D, lembar denah terang dan pengukuran draft. Font juga embedded sehingga HTML tetap offline. Untuk job `lantai3_part1_1016_1525`, hasil terbaru adalah v002; refresh halaman jika sebelumnya masih membuka v001. [Panduan kontrol room tour](ROOM_TOUR.md).
+Room tour memakai workspace arsitektur/interior dark mode yang selaras dengan dashboard: thumbnail komponen, kontrol potongan model, canvas 3D, lembar denah terang dan pengukuran draft. Font juga embedded sehingga HTML tetap offline. Job Hybrid menampilkan satu komponen **Satu dunia**. [Panduan kontrol room tour](ROOM_TOUR.md).
 
 ## Satu dunia dan job yang berhenti
 
@@ -93,4 +93,4 @@ Input model dan kredensial SSH tetap pada lingkungan yang sudah dikonfigurasi; t
 
 ## Bukti yang tersedia
 
-QA desktop/mobile dashboard historis lulus;246tes lokal (242lulus,4dilewati) dan74tes pipeline/dashboard server. Integrasi `archicon_cache_001` membuktikan packaging HTTP/transport/QA dari cache video acuan, bukan inference rekaman baru. Fresh numerical layout regression terpisah: `layout_smoke_001`,60/60frame. Bukti historis: verification.json (`../outputs/dashboard_qa/verification.json`, lokal). Pembaruan room tour v002 lolos258tes lokal (254lulus,4dilewati),7tes JS kalibrasi serta QA offline seluruh komponen dan integrasi HTTP/ZIP. Pengguna melaporkan video baru overall OK; review kualitas formal tetap pending.
+Regresi 15 Desember 2026: 543 tes Python lulus di laptop; modul geometri diuji di server. Setiap delivery menjalankan browser QA offline desktop/mobile. Pengguna menilai tour `hyb2-workshop`, `hyb2-lantai3` dan `hyb3-lantai2` sudah oke; review kualitas formal per job tetap manual.

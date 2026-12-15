@@ -1,12 +1,12 @@
 # Workflow: video → mesh, denah 2D, HTML → review manual
 
-**16 Oktober 2026.** Orchestrator diuji dengan numerik fresh dari video sampai output. Sesuai keputusan pengguna, **review tetap manual** untuk mengendalikan usage limit. Script tidak memanggil Codex, LLM, subagent atau layanan review eksternal. Otomatisasi berhenti setelah output dan bukti QA tersedia.
+**15 Desember 2026.** Orchestrator Hybrid diuji dengan numerik fresh dari video sampai output pada empat video. Sesuai keputusan pengguna, **review tetap manual** untuk mengendalikan usage limit. Script tidak memanggil Codex, LLM, subagent atau layanan review eksternal. Otomatisasi berhenti setelah output dan bukti QA tersedia.
 
-[PRD](docs/PRD.md): kebutuhan. [ROADMAP](docs/ROADMAP.md): milestone. [PROGRESS](docs/PROGRESS.md): hasil aktual. PART1 di `end_product/part1/` tetap immutable; job baru masuk `outputs/jobs/<job>/` dan hasil final `end_product/<job>/vNNN/`.
+[PRD](docs/PRD.md): kebutuhan. [ROADMAP](docs/ROADMAP.md): milestone. [PROGRESS](docs/PROGRESS.md): hasil aktual. Job baru masuk `outputs/jobs/<job>/` dan hasil final `end_product/<job>/vNNN/`.
 
-[TECHSTACK](docs/TECHSTACK.md) menjelaskan teknologi/runtime aktual; [ARCHICON](docs/ARCHICON.md) adalah panduan dashboard. Rekaman baru dilaporkan selesai, overall OK; review formal tetap pending. Eksperimen lama dipisahkan tanpa penghapusan; lihat [arsip dan restore](docs/OUTPUTS_ARCHIVE.md). Snapshot eksperimen/resource lama bukan status live job tersebut.
+[TECHSTACK](docs/TECHSTACK.md) menjelaskan teknologi/runtime aktual; [ARCHICON](docs/ARCHICON.md) adalah panduan dashboard. Output eksperimen lama sudah dihapus atas persetujuan pengguna. Snapshot eksperimen/resource lama bukan status live job tersebut.
 
-HTML yang dibangun berikutnya memakai desain room tour ArchiCon untuk arsitektur/interior, dengan font/aset embedded. Kontrol komponen, 3D, denah dan kalibrasi: [ROOM_TOUR](docs/ROOM_TOUR.md). Job `lantai3_part1_1016_1525/v002` merupakan pembaruan UI dari bundle yang sama, tanpa rekonstruksi ulang; v001 tetap tersedia dan review formal tetap pending.
+HTML yang dibangun berikutnya memakai desain room tour ArchiCon untuk arsitektur/interior, dengan font/aset embedded. Kontrol 3D, denah dan kalibrasi: [ROOM_TOUR](docs/ROOM_TOUR.md).
 
 ## 1. Status aktual
 
@@ -21,12 +21,10 @@ HTML yang dibangun berikutnya memakai desain room tour ArchiCon untuk arsitektur
 | Kalibrasi | Simpan/muat JSON; terikat component ID dan SHA viewer mesh; skala world independen |
 | Review | Input, prompt dan schema JSON manual; kualitas unassessed sampai keputusan diterapkan |
 | Refinement | Preset S06/S07 dari JSON tervalidasi; maksimal 2 ronde × 2 kandidat; berhenti untuk review manual berikutnya |
-| Regresi cache | v002 berhasil dipaketkan/diuji browser; v003 menambahkan review manual `needs_capture` pada produk yang sama |
-| Smoke fresh | Klip12detik gagal inisialisasi SfM; klip30detik `part2_smoke_003` berhasil60/60 melalui semua stage dan QA |
-| Video penuh fresh | Cold-run full001 selesai:280/302,5world. Auto/exhaustive full002:283/302,19gap,1world; QA lulus, review manual needs_capture |
-| Refinement nyata | Dua kandidatS06 smoke diproses dan direview manual; baseline dipertahankan karena belum ada peningkatan material |
+| Validasi Hybrid | Desember 2026: workshop 167/167, lantai3 306/306 dan lantai2 381/381 keyframe dalam satu dunia; video panjang 554–571 dari 654. Pengguna menilai tiga tour pertama sudah oke; detail di [PROGRESS](docs/PROGRESS.md) |
+| Refinement nyata | Dua kandidat S06 diproses dan direview manual (Oktober 2026); baseline dipertahankan karena belum ada peningkatan material |
 
-Regresi cache dan cold-run video acuan telah diuji. Pengujian pada rekaman independen dan kelengkapan seluruh interior masih belum terbukti.
+Kelengkapan seluruh interior dan dimensi meter masih belum terbukti.
 
 ## 2. Command dan lokasi eksekusi
 
@@ -47,48 +45,36 @@ Setiap job menyimpan `scope.kind`: `full_traversal` (default lama), `single_room
 
 Scope diteruskan ke audit, kamera, depth, tour, delivery, laporan coverage dan review packet. Scope tidak mengubah model DA3, parameter TSDF, guard resource atau status `full_room_reconstruction_complete`; gap, holes, skala relatif dan review manual tetap dilaporkan. Dashboard menyediakan selector scope dan field nama/range ketika bukan `full_traversal`.
 
-Profil dense opsional memilih frame asli 4 fps penuh, SIFT longest-edge1600/max8192 dan sequential overlap64, dengan guard resource yang sama. Ini menambah waktu komputasi; tidak memperbaiki blur atau mengisi geometri yang tidak terlihat. Gunakan ID baru:
-
-```bash
-rtk proxy .venv/bin/python scripts/run_pipeline.py run --input raw_videos/rekaman_baru.MOV --job-id rekaman_dense_001 --pipeline-config configs/pipeline.dense.yaml --review-agent manual
-```
-
-Dashboard tetap memakai profil default; contoh di atas adalah pemilihan profil melalui CLI.
-
 Dashboard menyediakan scope `Full traversal`, `Single room`, dan `Connected area`. Pilih `Single room` untuk satu ruangan seperti workshop; pilih `Connected area` untuk beberapa ruang yang dilalui dalam satu loop. Isi nama area dan timestamp hanya jika video memuat bagian di luar area yang ingin diproses. Scope membatasi label/provenance dan frame selection, bukan klaim kelengkapan permukaan.
 
 Video harus selesai ditulis/disalin sebelum `run`. Jika byte video berubah setelah registrasi, checksum gate menghentikan job; gunakan input final dan ID baru.
 
 Default mesin: `configs/paths.server.yaml`; SSH: `configs/paths.local.yaml`. `--ssh-target user@host` mengganti target. `--local-worker` membutuhkan seluruh runtime/model pada mesin tersebut, bukan jalur normal laptop ini.
 
-Regresi cache video acuan, memakai ID baru bila diulang:
-
-```bash
-rtk proxy .venv/bin/python scripts/run_pipeline.py run --input raw_videos/lantai2_B_part3.MOV --job-id cache_check_002 --reuse-config configs/reuse_l2bp3.json
-```
-
-Reuse-config tersebut hanya untuk video acuan. Hash dan kontrak upstream tetap diverifikasi.
+`--reuse-config FILE` memakai ulang run yang sudah selesai dari job lain dengan video yang sama, misalnya `{"audit_run": "...", "trajectory_run": "..."}`. Hash dan kontrak upstream tetap diverifikasi; jangan memakainya untuk rekaman lain.
 
 | Lokasi | Tugas |
 |---|---|
 | Laptop | Registrasi, SSH/rsync, monitoring, transfer, HTML build, browser QA, review packet dan delivery |
-| Server `/srv/archicon` | Audit, COLMAP CPU, DA3 pada GPU terpilih, filtering/TSDF, render dan exporter |
+| Server `/srv/archicon` | Audit, lintasan LingBot, COLMAP CPU, DA3 dan TSDF pada GPU terpilih, penyatuan Hybrid, render dan exporter |
 | Sesi review yang dimulai pengguna | Membuka gambar bukti, menilai hasil, menulis JSON review |
 
 Source memakai `.sync-files`. Video disalin ke nama canonical berbasis SHA dan diverifikasi di server. Artefak ditarik berdasarkan manifest dan checksum. Proyek lama/cache model/PART1 tidak ditulis. Tidak ada upload gambar ke layanan review oleh pipeline. Delivery dibuat di laptop; arsip delivery ke server disalin terpisah.
 
-Runtime server: `.venv` untuk audit/PyCOLMAP, `.venv-inference` untuk DA3/PyTorch, `.venv-geometry` untuk Open3D/Trimesh. Laptop memakai Python, Node dan dependency `web/package-lock.json`; browser QA memakai CLI Playwright yang dipin. Model/dependency tidak diupgrade otomatis.
+Runtime server: `.venv` untuk audit/PyCOLMAP, `.venv-lingbot` untuk S02T, `.venv-inference` untuk DA3/PyTorch (S05, S06H_bridges), `.venv-geometry` untuk Open3D/Trimesh (S06, S06R, S06H_place, S06H_fuse, S07). Laptop memakai Python, Node dan dependency `web/package-lock.json`; browser QA memakai Playwright. Model/dependency tidak diupgrade otomatis.
 
 ## 3. Alur stage
 
 ```mermaid
 flowchart TD
     A[Video + config] --> B[SHA, transfer, resource gate]
-    B --> C[Audit seluruh timeline]
-    C --> D[Kamera, komponen, karantina pose]
-    D --> E[Manifest mask, DA3 per window]
-    E --> F[Filtering, TSDF, render kamera aktual]
-    F --> G[Denah, viewer mesh, HTML]
+    B --> C[S02 audit seluruh timeline]
+    C --> T[S02T lintasan LingBot]
+    T --> D[S03 kamera, komponen, karantina pose]
+    D --> E[S05 DA3 per window, per komponen]
+    E --> F[S06 filtering, TSDF; S06R render]
+    F --> H2[S06H place, bridges, fuse: satu dunia]
+    H2 --> G[S07 denah, viewer mesh, HTML]
     G --> H[Browser QA dan delivery pending]
     H --> I[Paket review manual, berhenti]
     I -->|Pengguna memulai review dan apply-review| J[Validasi JSON]
@@ -102,10 +88,9 @@ flowchart TD
 | S00/S01 | Input SHA/config resolved; model/runtime/resource gate sebelum komputasi |
 | S02 | Full-timeline keyframe, source PTS, hash RGB, audit dan contact sheet; default base 2fps dengan adaptive 4fps pada interval gerak tinggi, tanpa frame sintetis |
 | S02T | GPU, `.venv-lingbot`. Lintasan LingBot-Map v1 untuk semua frame audit (pose saja; geometri tetap COLMAP + DA3). Interval keyframe 8, naik ke 16 saat OOM; lewat 16 job berhenti. Allocator = 14 GiB − konteks CUDA yang diukur, jadi batas runner tetap |
-| S03 | Sparse components, K/pose, undistorted RGB; sequential overlap/loop closure dapat dipakai untuk menjembatani lintasan, outlier tetap ditolak/dikarantina. Eksperimen kamera memakai attempt baru: `--seed-database-run` (salin database S03 selesai), `--fixed-intrinsics-from` (bekukan intrinsics + verifikasi ulang), `--seed-features-only` (hanya fitur seed; matching baru, termasuk `--quadratic-overlap`/loop detection) `--min-model-size` dan `--merge-shared-models` (gabungkan model yang berbagi ≥6 frame terdaftar lewat Sim(3), triangulasi ulang + BA global, sebelum depth; satu TSDF, tanpa mesh ganda); loop closure baru wajib dicek manual sebelum dipakai; bandingkan dengan `scripts/camera_continuity_metrics.py` |
-| S04 | Mask sesuai frame/grid/hash. Kaca/manual kosong tetap unreviewed; tidak memakai polygon capture lama |
-| S05 | GPU. DA3 conditioned per komponen/window; resolusi `processing.depth_resolution` (default 756, sisi terpanjang); frame/K/pose konsisten, optical-axis Z, unit map relatif |
-| S06 | GPU. Confidence/spatial/person filtering; multi-view evidence di CUDA terhadap `processing.multiview_neighbors` (default 8) tetangga waktu dengan toleransi adaptif per pasangan (3 × 1,4826 × MAD residual relatif; overlap <500 piksel = unknown); TSDF Open3D VoxelBlockGrid CUDA (CPU bila CUDA tidak ada), voxel = median depth / `voxel_divisor` (default 120); statistik topologi hemat memori; GLB/PLY valid |
+| S03 | CPU. Sparse components, K/pose, undistorted RGB. Default: sequential overlap 32 + loop detection + quadratic overlap, 8192 fitur pada threshold 0.002, kalibrasi (`calibrate`), helper frame 10 fps, komponen minimal 10 frame. Frame yang langkah kameranya melebihi median + 3 sigma robust kecepatan komponennya dibuang (`camera_jumps.py`). Opsi diagnosis memakai attempt baru: `--seed-database-run`, `--fixed-intrinsics-from`, `--seed-features-only`, `--merge-shared-models` (gabungkan model yang berbagi frame terdaftar lewat Sim(3), triangulasi ulang + BA global) |
+| S05 | GPU. DA3 conditioned per komponen/window; resolusi `processing.depth_resolution` (default 756, sisi terpanjang); skala depth per frame dari titik COLMAP yang terlihat; optical-axis Z, unit map relatif |
+| S06 | GPU. Mask orang (SSDLite + anotasi job) dan confidence/spatial filtering; frame yang depth-nya bertentangan dengan tetangganya dibuang; multi-view evidence di CUDA terhadap `processing.multiview_neighbors` (default 8) tetangga waktu dengan toleransi adaptif per pasangan (3 × 1,4826 × MAD residual relatif; overlap <500 piksel = unknown); TSDF Open3D VoxelBlockGrid CUDA (CPU bila CUDA tidak ada), voxel = median depth / `voxel_divisor` (default 120); statistik topologi hemat memori; GLB/PLY valid |
 | S06R | Actual-triangle render, SHA mesh/kamera, transform world→viewer sebelum exporter |
 | S06H_place | GPU, `.venv-geometry`. Grup kamera COLMAP ditempatkan pada lintasan LingBot (Sim3), lalu ICP + pose graph; grup dengan sambungan terburuk dilepas menjadi bridge sampai gerbang sambungan lolos |
 | S06H_bridges | GPU, `.venv-inference`. Depth DA3 untuk frame yang tidak ditempatkan, pada pose yang dibawa lintasan LingBot; grup yang dilepas bergerak sebagai satu badan kaku. Tanpa bridge, DA3 tidak dimuat |
@@ -118,7 +103,7 @@ flowchart TD
 
 Komponen yang seluruh frame-nya duplikat komponen lebih besar dapat dilewati; overlap sebagian dipertahankan. Coverage menghitung union ID frame. Kegagalan data per komponen dilaporkan, komponen lain yang valid tetap dipaketkan. Error runtime/model/resource tidak disamarkan sebagai kegagalan geometri.
 
-Profil room-tour default memakai adaptive sampling (base 2fps, high-motion 4fps) dan sequential matching overlap32 dengan quadratic overlap dan loop detection (`processing.vocab_tree_path` menunjuk ke vocabulary tree lokal; pipeline offline tidak mengunduh asset). S03 lebih dulu merekonstruksi sekali untuk mengukur intrinsics kamera (`calibrate`), membekukannya, lalu memverifikasi ulang semua match. Di antara keyframe yang match-nya lemah (<100), S03 mengambil frame tambahan dari video (`helper_fps: 10`): frame ini hanya membantu pelacakan kamera dan tidak ikut diekspor. Setelan ini hanya berlaku untuk matching sequential. `auto` tetap memakai exhaustive untuk≤400keyframe yang benar-benar diaudit (maks79.800pasangan); di atasnya sequential dengan overlap16. Adaptive sampling hanya memilih frame asli dan menaikkan kepadatan di interval gerak tinggi; tidak memperbaiki motion blur. Mode, overlap dan loop closure dapat diubah lewat `processing`; ini bukan jaminan semua video akan tersambung. Klip dinding polos dapat tetap gagal initial pair tanpa variasi geometri/kalibrasi yang cukup.
+Profil room-tour default memakai adaptive sampling (base 2fps, high-motion 4fps) dan sequential matching overlap32 dengan quadratic overlap dan loop detection (`processing.vocab_tree_path` menunjuk ke vocabulary tree lokal; pipeline offline tidak mengunduh asset). S03 lebih dulu merekonstruksi sekali untuk mengukur intrinsics kamera (`calibrate`), membekukannya, lalu memverifikasi ulang semua match. Di antara keyframe yang match-nya lemah (<100), S03 mengambil frame tambahan dari video (`helper_fps: 10`): frame ini hanya membantu pelacakan kamera dan tidak ikut diekspor. Setelan ini hanya berlaku untuk matching sequential. `auto` tetap memakai exhaustive untuk≤400keyframe yang benar-benar diaudit (maks79.800pasangan); di atasnya sequential dengan `processing.overlap`. Adaptive sampling hanya memilih frame asli dan menaikkan kepadatan di interval gerak tinggi; tidak memperbaiki motion blur. Mode, overlap dan loop closure dapat diubah lewat `processing`; ini bukan jaminan semua video akan tersambung. Klip dinding polos dapat tetap gagal initial pair tanpa variasi geometri/kalibrasi yang cukup.
 
 Hybrid adalah satu-satunya jalur (keputusan pengguna 2026-12-08). S06G global alignment dan langkah continuity (S03C sambung kamera + S03L cek loop) dihapus; job atau profil lama yang masih memakai `global_alignment` atau `continuity.enabled` ditolak dengan pesan "Jalankan ulang sebagai job baru." Delivery lama tetap terbaca.
 
@@ -143,7 +128,7 @@ Jika semua komponen gagal, job failed dengan diagnosis di worker/stage log dan `
 | Gate inference | ≥14 GiB VRAM free, idle, tanpa compute process lain |
 | Gate host/disk | ≥8 GiB RAM available, ≥50 GiB disk free sebelum stage berat |
 | Runtime | Process-tree RSS ≤6 GiB, GPU process ≤14 GiB, allocator PyTorch ≤12 GiB |
-| CPU | 4 thread, 2 worker; COLMAP/geometry menyembunyikan CUDA |
+| CPU | 4 thread, 2 worker; audit dan COLMAP menyembunyikan CUDA, stage GPU hanya melihat UUID terpilih |
 | Watchdog | Timeout/resource abort hanya untuk process group milik job |
 
 Resource gate menghasilkan `waiting_resources`, exit code 75. Setelah kapasitas tersedia, gunakan `resume`; batas tidak diturunkan otomatis. Lock proyek bukan reservasi terhadap proses eksternal, sehingga telemetry tetap diperiksa.
@@ -223,7 +208,7 @@ end_product/<job>/
     calibration.json, README.md, manifest.json
 ```
 
-Layout baru berlaku untuk job baru. Artefak stage dan versi delivery lama di end_product/part1/part2 tetap immutable pada lokasi asal; resolver mendukung kedua bentuk. PRD/ROADMAP/PROGRESS utama ada di docs, root file adalah pointer.
+Resolver run-ID mendukung layout stage bersarang maupun lama. PRD/ROADMAP/PROGRESS ada di `docs/`.
 
 Nama `agent-review.*` menyimpan hasil review yang diberikan manual. Keputusan ditambahkan ke versi delivery baru dengan byte produk yang sama. HTML tetap satu file offline; tidak membutuhkan file pendamping.
 
@@ -235,16 +220,15 @@ Satu acuan menetapkan skala; jarak lain menguji distorsi. `≈m` masih draft. Me
 
 `completed` berarti komputasi selesai, bukan kualitas diterima. `accepted_partial` untuk keterbatasan yang direview. `full_room_reconstruction_complete` tetap false tanpa validasi independen.
 
-Video acuan: 302 keyframe, 286 processed, 16 gap; main dan entrance-local berbeda world. Interior di balik kaca dan area unseen belum lengkap. Rekam dari dalam setiap ruangan, perlahan dengan overlap ke koridor, hindari rotasi di tempat dan orang yang menutupi objek. Kamera 360 tidak wajib; iPhone 13 mini 0.5x dapat dipakai.
+Interior di balik kaca dan area yang tidak terekam tidak dapat direkonstruksi. Rekam dari dalam setiap ruangan, perlahan dengan overlap ke koridor, hindari rotasi di tempat dan orang yang menutupi objek. Kamera 360 tidak wajib; iPhone 13 mini 0.5x dapat dipakai.
 
 ## 8. Gate berikutnya
 
-1. Smoke fresh30s, full cold-run dan perbandingan matcher full002 selesai. Hasil fresh terbaru `end_product/part2/part2_full_002/v002` berstatus needs_capture. Klip12s yang gagal SfM disimpan untuk diagnosis; jangan terus mengulangnya tanpa perubahan yang dibenarkan.
-2. Review manual baseline selesai: `needs_capture`, lihat `outputs/part2_cache_001/MANUAL_REVIEW.md`. Dua presetS06 sudah dibandingkan pada smoke; baseline dipertahankan. Terapkan hanya dari keputusan berbukti.
-3. Uji rekaman independen dengan durasi/layout berbeda; periksa semua komponen, timeline dan gap.
-4. Ambil acuan dimensi nyata serta beberapa jarak validasi jika perlu denah meter.
+1. Uji rekaman baru dengan durasi/layout berbeda memakai setelan default; periksa jeda lintasan, noise dan laporan fusi.
+2. Video panjang: sisa jeda lintasan dan noise pada `hyb-panjang-e4/v004` (lihat PROGRESS).
+3. Ambil acuan dimensi nyata serta beberapa jarak validasi jika perlu denah meter.
 
-Pipeline sudah memiliki bukti cold-run numerik dan refinementS06 nyata pada video acuan. Rekaman independen, dimensi terverifikasi dan seluruh interior lengkap masih belum terbukti.
+Dimensi terverifikasi dan seluruh interior lengkap masih belum terbukti.
 ## Dashboard ArchiCon
 
 Jalankan `rtk proxy .venv/bin/python scripts/serve_dashboard.py`, buka http://127.0.0.1:8765. Input video, progress dan output memakai controller/pipeline yang sama; detail di [docs/ARCHICON.md](docs/ARCHICON.md). Review tetap manual. Upload baru selalu fresh; tidak memakai cache video acuan. Hanya satu controller dashboard aktif, menggunakan lock yang tetap dimiliki child saat browser/backend ditutup. Resource wait ditangani melalui tombol Lanjutkan proses setelah penyebab selesai. Dashboard tidak menganggap komputasi selesai sebagai kualitas diterima. Laporan Kualitas Rekaman dibangun dari metrik S02 (berisiko) dan frame S03 yang tidak ter-register (terkonfirmasi). Laporan hanya deskriptif: tidak membuang frame, tidak mengubah sampling, dan tidak mengubah status review.

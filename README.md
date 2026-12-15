@@ -1,10 +1,10 @@
 # ArchiCon — Video → Mesh, Denah dan Room Tour
 
-Pipeline untuk video iPhone/ruangan: kamera COLMAP → DA3 depth → filtering/TSDF per area → penyatuan Hybrid sepanjang lintasan LingBot-Map v1 → satu dunia per video: mesh, denah draft dan satu HTML offline. Video penuh acuan dan smoke30s telah diuji. Semua keyframe dicatat sebagai processed atau gap; kelengkapan frame tidak menjamin seluruh interior terlihat.
+Pipeline untuk video iPhone/ruangan: audit video → lintasan LingBot-Map v1 → kamera COLMAP → DA3 depth → filtering/TSDF per area → penyatuan Hybrid sepanjang lintasan → satu dunia per video: mesh, denah draft dan satu HTML offline. Diuji pada video workshop, lantai2, lantai3 dan satu video panjang 654 frame (Desember 2026). Semua keyframe dicatat sebagai processed atau gap; kelengkapan frame tidak menjamin seluruh interior terlihat.
 
 Review tetap **manual**. Script menyiapkan output dan QA lalu berhenti; tidak memanggil agent/LLM atau layanan review otomatis. Dimensi memakai unit relatif sampai ada pengukuran nyata.
 
-Profil CLI opsional `--pipeline-config configs/pipeline.dense.yaml` memakai frame asli 4 fps dan matching lebih rapat. Hybrid adalah satu-satunya jalur: area COLMAP ditempatkan pada lintasan LingBot dan difusi menjadi satu dunia; tidak ada lagi delivery area terpisah. Bila Hybrid tidak bisa jalan, job berhenti dengan alasan dan arahan rekam ulang. Satu dunia belum jaminan rekonstruksi seluruh bangunan; jeda lintasan dan bagian tanpa geometri disebut di tour. [Alur dan batas](WORKFLOW.md).
+Hybrid adalah satu-satunya jalur: area COLMAP ditempatkan pada lintasan LingBot dan difusi menjadi satu dunia; tidak ada lagi delivery area terpisah. Bila Hybrid tidak bisa jalan, job berhenti dengan alasan dan arahan rekam ulang. Satu dunia belum jaminan rekonstruksi seluruh bangunan; jeda lintasan dan bagian tanpa geometri disebut di tour. [Alur dan batas](WORKFLOW.md).
 
 Checkpoint source: [CHANGELOG.md](CHANGELOG.md). Untuk checkout baru, ikuti [SETUP](docs/SETUP.md); profil mesin aktif, media/model, hasil rekonstruksi dan rencana kerja tidak disertakan Git. Panduan kontribusi dan batas operasi: [AGENTS.md](AGENTS.md).
 
@@ -46,7 +46,7 @@ rtk proxy .venv/bin/python scripts/run_pipeline.py resume --job-id ruang_rapat_0
 README.md, WORKFLOW.md          Panduan pengguna
 src/, scripts/, configs/       Kode, entrypoint dan profil
 web/, tests/, schemas/         Viewer, tes dan kontrak review
-docs/                          PRD, roadmap, progress dan catatan pengembangan
+docs/                          Setup, tech stack, PRD, roadmap dan progress
 raw_videos/<capture>/source.MOV Input video milik pengguna
 outputs/jobs/<job_id>/
   job.json, job-status.json     Identitas dan status controller
@@ -67,7 +67,7 @@ end_product/<job_id>/
     manifest.json, README.md   Checksum dan petunjuk paket
 ```
 
-Arsip eksperimen closed `outputs/archive/experiments_2026-10-16/` dihapus atas persetujuan pengguna pada 2 Desember 2026 (lihat docs/PROGRESS.md); job lama yang bergantung padanya tidak dapat di-resume. Produk `end_product/part1/` dan `part2/` tetap utuh pada workspace yang memilikinya. Root PRD/ROADMAP/PROGRESS adalah pointer kompatibilitas; dokumen utama berada di docs. `.run-index/` menghubungkan run-ID dengan stage bersarang, dan ikut diverifikasi saat transfer.
+Output eksperimen lama sudah dihapus atas persetujuan pengguna (lihat docs/PROGRESS.md); job lama yang bergantung padanya tidak dapat di-resume. `.run-index/` menghubungkan run-ID dengan stage bersarang, dan ikut diverifikasi saat transfer.
 
 ## Review hasil
 
@@ -100,19 +100,17 @@ Yang dihapus hanya depth per window dan PLY yang punya GLB kembar; file identik 
 
 ## Device dan resource
 
-Laptop: registrasi, transfer, monitoring, HTML build dan browser QA. Server: audit, kamera, depth, fusion/render/export. Profil ada di `configs/paths.local.yaml`, `configs/paths.server.yaml` dan `configs/pipeline.yaml`.
+Laptop: registrasi, transfer, monitoring, HTML build dan browser QA. Server: audit, lintasan LingBot, kamera, depth, fusion/render/export. Profil ada di `configs/paths.local.yaml`, `configs/paths.server.yaml` dan `configs/pipeline.yaml`.
 
-Hanya satu GPU yang diizinkan pada profil mesin, dipilih melalui UUID dan diekspos sebagai logical `cuda:0`. Gate saat ini: RAM available≥8GiB, disk free≥50GiB, GPU free≥14GiB dan idle; CPU4thread/2worker. Runtime/model server terpisah dan sudah dipin. Profil default memakai adaptive 2/4fps dan sequential overlap32; profil dense opsional memakai 4fps dan overlap64. Mode auto/exhaustive tetap tersedia. Ini bukan jaminan setiap rekaman dapat direkonstruksi.
+Hanya satu GPU yang diizinkan pada profil mesin, dipilih melalui UUID dan diekspos sebagai logical `cuda:0`. Gate saat ini: RAM available≥8GiB, disk free≥50GiB, GPU free≥14GiB dan idle; CPU4thread/2worker. Runtime/model server terpisah dan sudah dipin. Profil default memakai adaptive 2/4 fps, sequential overlap 32 dengan loop detection, kalibrasi kamera dan helper frame 10 fps pada bagian yang lemah; lihat [configs](configs/README.md). Ini bukan jaminan setiap rekaman dapat direkonstruksi.
 
 ## Dokumentasi dan arsip
 
 - [WORKFLOW](WORKFLOW.md): kontrak stage, resource, review dan batas kualitas.
 - [Dokumentasi](docs/README.md): PRD, roadmap, progress.
 - [Tech stack](docs/TECHSTACK.md): arsitektur, runtime/versi, model, resource dan format hasil aktual.
-- [Room tour](docs/ROOM_TOUR.md): workspace arsitektur/interior ArchiCon, HTML offline dan kalibrasi; hasil v002 (`end_product/lantai3_part1_1016_1525/v002/room_tour/index.html`, lokal).
-- [Catatan developer](docs/DEVELOPMENT.md): runtime, eksperimen dan command stage historis.
+- [Room tour](docs/ROOM_TOUR.md): workspace arsitektur/interior ArchiCon, HTML offline dan kalibrasi.
+- [Scripts](scripts/README.md): entrypoint per stage dan runtime-nya.
 - [Output internal](outputs/README.md) dan [hasil akhir](end_product/README.md).
-- Hasil fresh acuan (`end_product/part2/part2_full_002/v002/README.md`, lokal):283/302frame, needs_capture.
-- Arsip baseline dengan entrance (`end_product/part2/part2_cache_001/v003/README.md`, lokal):286/302frame, needs_capture.
 
-Pengguna melaporkan rekaman independen pertama selesai, overall OK; review formal tetap pending. Ukuran meter terverifikasi, pemulihan kamera generik dan denah arsitektur semantik masih pekerjaan tersisa. Geometri yang tidak pernah terlihat membutuhkan capture tambahan.
+Pengguna menilai tour Hybrid `hyb2-workshop`, `hyb2-lantai3` dan `hyb3-lantai2` sudah oke (15 Desember 2026); video panjang `hyb-panjang-e4/v004` jauh lebih baik, dengan sisa beberapa jeda lintasan dan noise. Ukuran meter terverifikasi, pemulihan kamera generik dan denah arsitektur semantik masih pekerjaan tersisa. Geometri yang tidak pernah terlihat membutuhkan capture tambahan.

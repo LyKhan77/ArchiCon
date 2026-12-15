@@ -11,7 +11,7 @@ This is a working reconstruction MVP, not a survey-grade floorplan or a guarante
 - Python 3.12: file-based orchestration, stdlib HTTP server, PyYAML, JSON/JSONL, SHA-256, subprocess and Unix `fcntl` locks.
 - FFmpeg/ffprobe, OpenCV and NumPy: ingestion, frame selection and diagnostics.
 - PyCOLMAP 4.2.1 CPU: SfM camera recovery, calibration and undistortion.
-- DA3-LARGE with PyTorch/CUDA: pose-conditioned depth; Open3D 0.19/Trimesh: CPU TSDF, geometry and export.
+- DA3-LARGE with PyTorch/CUDA: pose-conditioned depth; Open3D 0.19/Trimesh: GPU TSDF (CPU fallback), geometry and export.
 - LingBot-Map v1 (`.venv-lingbot`): camera trajectory that joins COLMAP components into one world.
 - Vanilla HTML/CSS/JavaScript: ArchiCon dashboard; Three.js 0.186.1 and esbuild 0.28.2: offline room tour.
 - Python unittest, Node tests and Playwright CLI 0.1.22: verification. OpenSSH/rsync: transport.
@@ -44,7 +44,7 @@ docs/superpowers/plans/            Local-only working plans; never commit
 docs/superpowers/specs/            Local-only working specifications
 raw_videos/, models/, vendor/      Private inputs, cached weights and local vendor source
 outputs/jobs/JOB/                  Config, stage attempts, logs, QA and review evidence
-outputs/archive/                   Cold experiments with restore manifests
+outputs/archive/                   Optional cold archive with restore manifests
 end_product/JOB/vNNN/              Final versioned products
 ```
 
@@ -65,7 +65,7 @@ rtk proxy .venv/bin/python scripts/run_pipeline.py apply-review --job-id JOB_ID 
 rtk proxy env PYTHONPATH=src .venv/bin/python -m unittest discover -s tests
 rtk proxy node --test web/tour/calibration.test.mjs
 rtk proxy node web/build.mjs --data outputs/PATH/tour-data.json --output /tmp/room-tour.html
-rtk proxy .venv/bin/python scripts/archive_outputs.py verify
+rtk proxy .venv/bin/python scripts/archive_outputs.py verify --manifest outputs/archive/NAME/move-manifest.json
 ```
 
 Dashboard: http://127.0.0.1:8765. `plan`, `status` and `resume` take an existing job ID; new runs require a new 1–32 character ID. Numerical reconstruction commands require configured server runtimes and model cache. Archive verify/restore requires a local manifest from an approved archival operation.

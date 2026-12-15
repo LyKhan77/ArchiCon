@@ -10,4 +10,5 @@ Registry model ada di `configs/models.yaml`. Pilih exact snapshot revision untuk
 reproduksi. Adapter memperlakukan cache sebagai sumber read-only;
 tautan symlink sendiri tidak menegakkan proteksi tulis filesystem.
 
-MapAnything belum dipasang atau diunduh pada tahap ini.
+Server juga menyimpan `models/colmap/` (vocabulary tree untuk loop detection S03, lihat
+[SETUP](../docs/SETUP.md)) dan `models/masking/` (bobot SSDLite untuk mask orang S06).
