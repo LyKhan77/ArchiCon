@@ -15,7 +15,7 @@ from room_reconstruction.provenance import create_run_dir, git_snapshot, load_ya
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--capture", default="configs/capture_l2bp3.yaml")
+    parser.add_argument("--capture", required=True)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--threads", type=int, default=4)
     args = parser.parse_args()

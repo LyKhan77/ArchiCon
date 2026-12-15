@@ -403,7 +403,8 @@ def main(argv=None):
     parser.add_argument('--helper-fps', type=float, help='Add video frames at this rate where neighbouring frames match '
                         'poorly; they help tracking only and are not exported (sequential matching only)')
     parser.add_argument('--merge-shared-models', action='store_true',
-                        help='Merge models sharing >=6 registered frames before export (re-triangulate + global BA)')
+                        help='Merge models that share registered frames before export, each gated on its shared '
+                        '3D correspondences (re-triangulate + global BA)')
     args = parser.parse_args(argv)
     try:
         run = create_run_dir(ROOT.resolve(), args.run_id)

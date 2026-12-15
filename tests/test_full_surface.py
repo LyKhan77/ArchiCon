@@ -188,7 +188,7 @@ class FullSurfaceTests(unittest.TestCase):
         cli=self.load_cli()
         with TemporaryDirectory() as tmp:
             root=Path(tmp)
-            args=['--depth-run','depth','--camera-component','outputs/camera/components/component_000','--run-id','surface']
+            args=['--depth-run','depth','--camera-component','outputs/camera/components/component_000','--annotations','annotations.json','--run-id','surface']
             with patch.object(cli,'ROOT',root),patch.object(cli,'execute',side_effect=ValueError('resource gate failed')):
                 self.assertEqual(cli.main(args),2)
                 path=root/'outputs/surface/status.json';before=path.read_bytes()

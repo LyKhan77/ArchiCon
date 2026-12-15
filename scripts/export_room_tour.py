@@ -248,7 +248,7 @@ def execute(config,run):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--config',default='configs/room_tour.json');parser.add_argument('--run-id',required=True)
+    parser.add_argument('--config',required=True);parser.add_argument('--run-id',required=True)
     args=parser.parse_args();run=None
     try:
         config=json.loads(local_file(args.config).read_text());run=create_run_dir(ROOT,args.run_id)

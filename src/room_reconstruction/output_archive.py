@@ -290,13 +290,15 @@ def main():
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--proposal", type=Path)
     parser.add_argument("--host", choices=("local", "server"))
-    parser.add_argument("--archive", default="outputs/archive/experiments_2026-10-16")
-    parser.add_argument("--manifest", type=Path, default=Path("outputs/archive/experiments_2026-10-16/move-manifest.json"))
+    parser.add_argument("--archive", help="Archive folder for prepare, e.g. outputs/archive/NAME")
+    parser.add_argument("--manifest", type=Path)
     args = parser.parse_args()
     if args.operation == "prepare":
-        if not args.proposal or not args.host:
-            parser.error("prepare requires --proposal and --host")
+        if not args.proposal or not args.host or not args.archive:
+            parser.error("prepare requires --proposal, --host and --archive")
         result = prepare(args.root, args.proposal, args.host, args.archive)
     else:
+        if not args.manifest:
+            parser.error(args.operation + " requires --manifest")
         result = globals()[args.operation](args.root, args.manifest)
     print(json.dumps(result, indent=2))

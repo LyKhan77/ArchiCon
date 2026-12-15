@@ -248,7 +248,7 @@ def execute(root,run,args):
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--depth-run',required=True);parser.add_argument('--camera-component',required=True)
-    parser.add_argument('--annotations',default='configs/masks_l2bp3_full.json');parser.add_argument('--run-id',required=True)
+    parser.add_argument('--annotations',required=True);parser.add_argument('--run-id',required=True)
     parser.add_argument('--confidence-quantile',type=float,default=.02)
     parser.add_argument('--voxel-divisor',type=float,default=100);parser.add_argument('--sdf-voxels',type=float,default=8)
     parser.add_argument('--skip-strict',action='store_true',help='Skip optional strict comparison surface')
